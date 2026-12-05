@@ -132,7 +132,7 @@ MikanXR/                 the editor's own ONNX Runtime CUDA provider library
 MikanTrack/              MikanTrack's own provider libraries
 ```
 
-ONNX Runtime loads a provider library from its own folder, so those stay with each app, and an app built with MikanCommon's lookup of that folder loads the NVIDIA libraries from `nvidia/` beside its own. The lookup is not in a release of either app yet. A library two apps both carry must be the same bytes in both, and the run fails when they differ.
+ONNX Runtime loads a provider library from its own folder, so those stay with each app, and each app loads the NVIDIA libraries from `nvidia/` beside its own folder. A library two apps both carry must be the same bytes in both, and the run fails when they differ.
 
 The drive runs against a Linux package inside the runtime, through the `run` script of the Steam Linux Runtime 4.0 tool a Steam install holds, with the drive's test binary built in the container:
 
@@ -143,7 +143,7 @@ MIKAN_LAUNCHER_DRIVE_ROOT=<package folder> MIKAN_LAUNCHER_DRIVE_SETTINGS=<settin
 
 The Package workflow checks out `MikanXR/MikanBranding` at its `v1` tag into `branding/official` before the build, with the read-only deploy key in the `MIKAN_BRANDING_DEPLOY_KEY` secret. A run without the secret builds with the generic set, except a tag build under the `MikanXR` owner, which fails when the official set is missing. The CI workflow always builds with the generic set.
 
-Every component in `components.json` is pinned at its first release. Those releases predate the Linux package: MikanTrack's pinned Linux tarball holds a top folder, and MikanStudio's pinned release has no Linux tarball, so until each pin moves to a release with a flat one a Linux package takes those two through `--from-dir`. `MikanXR/MikanStudio` is a private repository, so its pin names a token of its own (`token_env`): the Package workflow passes the `MIKANSTUDIO_RELEASE_TOKEN` secret, a fine-grained token limited to that repository with read-only Contents, and a run on a developer's machine falls back to its own `gh` sign-in.
+Every component in `components.json` is pinned at a release tag. The pins of MikanXR, MikanTrack and MikanStudio name releases that carry a Windows archive and flat Linux tarballs, so both packages assemble from them. `MikanXR/MikanStudio` is a private repository, so its pin names a token of its own (`token_env`): the Package workflow passes the `MIKANSTUDIO_RELEASE_TOKEN` secret, a fine-grained token limited to that repository with read-only Contents, and a run on a developer's machine falls back to its own `gh` sign-in.
 
 ## License
 
