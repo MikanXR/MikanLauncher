@@ -141,7 +141,7 @@ tools/steamrt/run.sh cargo test -p mikan-launcher-core --test drive --no-run
 MIKAN_LAUNCHER_DRIVE_ROOT=<package folder> MIKAN_LAUNCHER_DRIVE_SETTINGS=<settings file> <SteamLinuxRuntime_4>/run -- build-steamrt/target/debug/deps/drive-<hash> --ignored --nocapture
 ```
 
-The Package workflow checks out `MikanXR/MikanBranding` at its `v1` tag into `branding/official` before the build, with the read-only deploy key in the `MIKAN_BRANDING_DEPLOY_KEY` secret. A run without the secret builds with the generic set, except a tag build under the `MikanXR` owner, which fails when the official set is missing. The CI workflow always builds with the generic set.
+The Package workflow checks out `MikanXR/MikanBranding` at its `v2` tag into `branding/official` before the build, with the read-only deploy key in the `MIKAN_BRANDING_DEPLOY_KEY` secret. A run without the secret builds with the generic set, except a tag build under the `MikanXR` owner, which fails when the official set is missing. The CI workflow always builds with the generic set.
 
 Every component in `components.json` is pinned at a release tag. The pins of MikanXR, MikanTrack and MikanStudio name releases that carry a Windows archive and flat Linux tarballs, so both packages assemble from them. `MikanXR/MikanStudio` is a private repository, so its pin names a token of its own (`token_env`): the Package workflow passes the `MIKANSTUDIO_RELEASE_TOKEN` secret, a fine-grained token limited to that repository with read-only Contents, and a run on a developer's machine falls back to its own `gh` sign-in.
 
