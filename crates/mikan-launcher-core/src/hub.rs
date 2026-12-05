@@ -413,7 +413,7 @@ impl Hub {
             return;
         }
 
-        match process::launch(&resolved.exe, &app.args) {
+        match process::launch(resolved.launch_path(), &app.args) {
             Ok(child) => {
                 self.children.push(child);
                 self.slots[slot.index()].error.clear();

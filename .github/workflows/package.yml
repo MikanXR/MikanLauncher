@@ -1,6 +1,6 @@
 # Builds the release launcher with the official branding and assembles the package tree around it from the release
-# zips components.json pins. A manual run is a dry run of the same steps. The tree is kept
-# as a workflow artifact. Upload to Steam is not part of this workflow.
+# archives components.json pins, once per platform. A manual run is a dry run of the same
+# steps. Each tree is kept as a workflow artifact. Upload to Steam is not part of this workflow.
 name: Package
 
 on:
@@ -57,4 +57,75 @@ jobs:
         with:
           name: MikanXR-Package
           path: package
+          retention-days: 14
+
+  # The Linux package: the launcher built inside the steamrt4 SDK container, the build
+  # environment of Steam Linux Runtime 4.0, through the tools/steamrt/run.sh a workstation
+  # uses, and the assembled tree checked inside the runtime's Platform image, which holds
+  # what a player's machine gives a title and nothing else.
+  package-linux:
+    runs-on: ubuntu-24.04
+    env:
+      HAS_BRANDING_KEY: ${{ secrets.MIKAN_BRANDING_DEPLOY_KEY != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The container tooling
+      - run: git submodule update --init --depth=1 tools/steamrt
+      - name: Checkout branding
+        if: env.HAS_BRANDING_KEY == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: MikanXR/MikanBranding
+          ref: v1
+          ssh-key: ${{ secrets.MIKAN_BRANDING_DEPLOY_KEY }}
+          path: branding/official
+          persist-credentials: false
+      - name: Require branding for a tagged release
+        if: github.repository_owner == 'MikanXR' && startsWith(github.ref, 'refs/tags/')
+        run: |
+          if [ ! -f branding/official/mikanlauncher/icon.ico ]; then
+            echo "::error::A tagged MikanXR release needs the branding checkout, and it is missing. Check the MIKAN_BRANDING_DEPLOY_KEY secret."
+            exit 1
+          fi
+      # The container's home and build tree are folders under build-steamrt/ on the runner,
+      # so the crates cargo downloaded and what it compiled are kept between runs. The
+      # container definition is part of the key, since it sets what they are built against.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build-steamrt/home/.cargo/registry
+            build-steamrt/home/.cargo/git
+            build-steamrt/target
+          key: steamrt4-cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'tools/steamrt/Dockerfile', 'tools/steamrt-project/provision.sh') }}
+      # The first use of run.sh builds the container image
+      - run: tools/steamrt/run.sh cargo build --release --locked -p mikan-launcher
+      # The package script needs Python and gh alone, so it runs on the runner. It writes
+      # the package tree and, beside it, the tree of the optional NVIDIA libraries.
+      - run: python3 tools/package.py --platform linux64 --launcher build-steamrt/target/release/MikanLauncher --out build-steamrt/dist/package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIKANSTUDIO_RELEASE_TOKEN: ${{ secrets.MIKANSTUDIO_RELEASE_TOKEN }}
+      # Every binary in the tree resolves every library it links from the tree or the
+      # runtime, and the launcher starts there and reports its slots.
+      - name: Check the package in the Platform image
+        env:
+          MIKAN_STEAMRT_IMAGE: platform
+        run: |
+          tools/steamrt/run.sh tools/steamrt/check_platform.sh dist/package
+          tools/steamrt/run.sh dist/package/MikanLauncher --status --root dist/package
+      # An artifact keeps neither the executable bits nor the links between a library's
+      # names, so each tree is uploaded as one tar file that does.
+      - name: Archive the trees
+        run: |
+          tar -C build-steamrt/dist -cf MikanXR-Package-Linux.tar package
+          tar -C build-steamrt/dist -cf MikanXR-Package-Linux-Cuda.tar package-cuda
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: MikanXR-Package-Linux
+          path: MikanXR-Package-Linux.tar
+          retention-days: 14
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: MikanXR-Package-Linux-Cuda
+          path: MikanXR-Package-Linux-Cuda.tar
           retention-days: 14

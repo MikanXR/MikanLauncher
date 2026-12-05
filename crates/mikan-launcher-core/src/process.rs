@@ -99,10 +99,13 @@ impl ProcessTable {
         self.system
             .processes()
             .iter()
+            // Linux lists each thread of a process as an entry of its own, with the
+            // process's executable. Only the process itself is counted and signalled.
             .filter(move |(_, process)| {
-                process
-                    .exe()
-                    .is_some_and(|running| comparable(running) == wanted)
+                process.thread_kind().is_none()
+                    && process
+                        .exe()
+                        .is_some_and(|running| comparable(running) == wanted)
             })
             .map(|(pid, process)| (pid.as_u32(), process))
     }

@@ -13,3 +13,6 @@
 
 # A checkout of the official branding art, which is not part of this repository
 /branding/official/
+
+# The steamrt4 container's own build tree and package trees
+/build-steamrt/

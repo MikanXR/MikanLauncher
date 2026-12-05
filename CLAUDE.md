@@ -14,7 +14,8 @@ Guidance for Claude Code when working in this repository. MikanLauncher is the t
 	- `hub.rs`: the state behind the window, and what each slot shows and offers
 - `crates/mikan-launcher`: the window (`ui/main.slint`) and its wiring to the hub
 - `catalog.json`: the shipped catalog
-- `components.json` and `tools/package.py`: the package assembly
+- `components.json` and `tools/package.py`: the package assembly, per platform, with `tools/test_package.py` its tests
+- `tools/steamrt` (the `MikanXR/MikanSteamRT` submodule) and `tools/steamrt-project/`: the steamrt4 container the Linux launcher is built in and the Linux package is checked in
 - `branding/generic`: the icon and logo any checkout builds with. `crates/mikan-launcher/build.rs` picks the branding folder and embeds it
 
 ## Working agreements
@@ -29,7 +30,8 @@ Guidance for Claude Code when working in this repository. MikanLauncher is the t
 - The window uses Slint's software renderer only. Do not add a GPU renderer feature.
 - A new dependency passes `cargo deny check`. A license outside the allowlist is read before it is added to `deny.toml`.
 - Run every gate in the README before calling a change done. Clippy's `all` and `pedantic` groups are warnings that fail CI, so a warning is fixed, not allowed away.
-- Verification is objective: run the tests, and for a change to launch, stop, or path matching, run the drive against a real package.
+- Verification is objective: run the tests, and for a change to launch, stop, or path matching, run the drive against a real package. A Linux package runs inside Steam Linux Runtime 4.0, so its drive runs there.
+- A change to `tools/package.py` runs `python tools/test_package.py`, on Linux as well when it touches tarballs or links, which Windows skips.
 
 ## Git
 

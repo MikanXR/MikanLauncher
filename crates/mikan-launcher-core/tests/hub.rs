@@ -54,7 +54,12 @@ fn bundled_editor_is_ready_and_offers_no_browse() {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let root = folder.path().join("package");
 
-    common::package(&root);
+    // A catalog of its own, since the shipped one names a different file on each platform
+    common::write(
+        &root.join("catalog.json"),
+        r#"{ "apps": [ { "id": "mikanxr", "name": "MikanXR", "slot": "editor",
+                         "sources": [ { "kind": "bundled", "exe": "MikanXR/Mikan.exe" } ] } ] }"#,
+    );
     common::write(&root.join("MikanXR").join("Mikan.exe"), "");
 
     let hub = Hub::open(

@@ -1,0 +1,3 @@
+[submodule "tools/steamrt"]
+	path = tools/steamrt
+	url = https://github.com/MikanXR/MikanSteamRT

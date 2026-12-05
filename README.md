@@ -102,18 +102,48 @@ MIKAN_LAUNCHER_DRIVE_ROOT=<package folder> MIKAN_LAUNCHER_DRIVE_SETTINGS=<settin
 
 ## Packaging
 
-`tools/package.py` assembles the package tree: it fetches the release zip `components.json` pins for each component, extracts each to its place, and adds the launcher, the catalog, and `package.json`.
+`tools/package.py` assembles the package tree for one platform, the host's unless `--platform win64` or `--platform linux64` names it: it fetches the release archive `components.json` pins for each component on that platform, extracts each to its place, and adds the launcher, the catalog, and `package.json`. A component with no archive for the platform, as the VNyan and Warudo plugins have none for Linux, is left out.
 
 ```sh
 cargo build --release -p mikan-launcher
 python tools/package.py --launcher target/release/MikanLauncher.exe --from-dir <folder of locally built zips>
 ```
 
-`--from-dir` lets a zip built on this machine stand in for a release. The Package workflow runs the same script on a `v*` tag or by hand and keeps the tree as an artifact. Upload to Steam is not part of it yet.
+`--from-dir` lets an archive built on this machine stand in for a release. The Package workflow runs the same script on a `v*` tag or by hand, once per platform, and keeps each tree as an artifact. Upload to Steam is not part of it yet. `python tools/test_package.py` runs the script's own tests.
+
+### The Linux package
+
+The Linux package is built for Steam Linux Runtime 4.0, the container a Steam title runs in, and runs inside it: the MikanXR editor's Linux build links libraries only that runtime holds. The launcher is built inside the runtime's SDK container through the `MikanXR/MikanSteamRT` submodule at `tools/steamrt`, which needs podman, with this repository's additions in `tools/steamrt-project/`. The container's build tree and package trees are folders under `build-steamrt/`.
+
+```sh
+git submodule update --init tools/steamrt
+tools/steamrt/run.sh cargo build --release --locked -p mikan-launcher
+python3 tools/package.py --platform linux64 --launcher build-steamrt/target/release/MikanLauncher --out build-steamrt/dist/package --from-dir <folder of locally built tarballs>
+MIKAN_STEAMRT_IMAGE=platform tools/steamrt/run.sh tools/steamrt/check_platform.sh dist/package
+```
+
+A Linux component is a flat `.tar.gz`. Extraction keeps the executable bits and a link that points inside the folder, and refuses an entry or a link that leaves it.
+
+On Linux the script writes a second tree beside the first, `<out>-cuda` (or the folder `--cuda-out` names), from each app's optional cuda tarball. It is the content of the package's optional NVIDIA depot and unpacks over the package folder:
+
+```
+nvidia/                  the NVIDIA libraries, one copy shared by the apps, with their licenses
+MikanXR/                 the editor's own ONNX Runtime CUDA provider library
+MikanTrack/              MikanTrack's own provider libraries
+```
+
+ONNX Runtime loads a provider library from its own folder, so those stay with each app, and an app built with MikanCommon's lookup of that folder loads the NVIDIA libraries from `nvidia/` beside its own. The lookup is not in a release of either app yet. A library two apps both carry must be the same bytes in both, and the run fails when they differ.
+
+The drive runs against a Linux package inside the runtime, through the `run` script of the Steam Linux Runtime 4.0 tool a Steam install holds, with the drive's test binary built in the container:
+
+```sh
+tools/steamrt/run.sh cargo test -p mikan-launcher-core --test drive --no-run
+MIKAN_LAUNCHER_DRIVE_ROOT=<package folder> MIKAN_LAUNCHER_DRIVE_SETTINGS=<settings file> <SteamLinuxRuntime_4>/run -- build-steamrt/target/debug/deps/drive-<hash> --ignored --nocapture
+```
 
 The Package workflow checks out `MikanXR/MikanBranding` at its `v1` tag into `branding/official` before the build, with the read-only deploy key in the `MIKAN_BRANDING_DEPLOY_KEY` secret. A run without the secret builds with the generic set, except a tag build under the `MikanXR` owner, which fails when the official set is missing. The CI workflow always builds with the generic set.
 
-Every component in `components.json` is pinned at its first release. `MikanXR/MikanStudio` is a private repository, so its pin names a token of its own (`token_env`): the Package workflow passes the `MIKANSTUDIO_RELEASE_TOKEN` secret, a fine-grained token limited to that repository with read-only Contents, and a run on a developer's machine falls back to its own `gh` sign-in.
+Every component in `components.json` is pinned at its first release. Those releases predate the Linux package: MikanTrack's pinned Linux tarball holds a top folder, and MikanStudio's pinned release has no Linux tarball, so until each pin moves to a release with a flat one a Linux package takes those two through `--from-dir`. `MikanXR/MikanStudio` is a private repository, so its pin names a token of its own (`token_env`): the Package workflow passes the `MIKANSTUDIO_RELEASE_TOKEN` secret, a fine-grained token limited to that repository with read-only Contents, and a run on a developer's machine falls back to its own `gh` sign-in.
 
 ## License
 
