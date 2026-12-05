@@ -43,6 +43,10 @@ jobs:
         if: ${{ !cancelled() }}
       - run: cargo fmt --all --check
         if: ${{ !cancelled() }}
+      # The package script's own tests: archive extraction and its refusals, and the
+      # shared NVIDIA tree. The links a tarball carries are tested where the runner has them.
+      - run: python3 tools/test_package.py
+        if: ${{ !cancelled() }}
 
   audit:
     runs-on: ubuntu-latest
