@@ -1,6 +1,7 @@
 //! The app catalog: which apps the launcher offers in each slot and where each one is
 //! looked for. It is data shipped beside the launcher, so adding an app needs no rebuild.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -54,14 +55,41 @@ impl Slot {
     }
 }
 
+/// A path the catalog gives once for every platform, or once per platform under the names
+/// [`crate::platform::key`] returns. An app that does not exist on a platform has no entry
+/// for it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum PlatformPath {
+    Every(PathBuf),
+    Each(BTreeMap<String, PathBuf>),
+}
+
+impl PlatformPath {
+    /// The path on one platform, when the catalog has one for it.
+    #[must_use]
+    pub fn on(&self, platform: &str) -> Option<&Path> {
+        match self {
+            Self::Every(path) => Some(path),
+            Self::Each(paths) => paths.get(platform).map(PathBuf::as_path),
+        }
+    }
+}
+
 /// A place an app's executable may be found without asking the user.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Source {
-    /// Shipped in the package: `exe` is relative to the launcher's folder.
-    Bundled { exe: PathBuf },
+    /// Shipped in the package: `exe` is relative to the launcher's folder. `start`, beside
+    /// it, is the script the app is started through where it has one. The script ends by
+    /// becoming the executable, so the running app is still found by `exe`.
+    Bundled {
+        exe: PlatformPath,
+        #[serde(default)]
+        start: Option<PlatformPath>,
+    },
     /// Installed through Steam: `exe` is relative to the app's install folder.
-    Steam { app_id: u32, exe: PathBuf },
+    Steam { app_id: u32, exe: PlatformPath },
 }
 
 /// One app the launcher can start.

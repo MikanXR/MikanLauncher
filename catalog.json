@@ -4,13 +4,24 @@
             "id": "mikanxr",
             "name": "MikanXR",
             "slot": "editor",
-            "sources": [{ "kind": "bundled", "exe": "MikanXR/Mikan.exe" }]
+            "sources": [
+                {
+                    "kind": "bundled",
+                    "exe": { "windows": "MikanXR/Mikan.exe", "linux": "MikanXR/Mikan" },
+                    "start": { "linux": "MikanXR/mikan.sh" }
+                }
+            ]
         },
         {
             "id": "mikantrack",
             "name": "MikanTrack",
             "slot": "tracking",
-            "sources": [{ "kind": "bundled", "exe": "MikanTrack/MikanTrack.exe" }]
+            "sources": [
+                {
+                    "kind": "bundled",
+                    "exe": { "windows": "MikanTrack/MikanTrack.exe", "linux": "MikanTrack/MikanTrack" }
+                }
+            ]
         },
         {
             "id": "xr-animator",
@@ -36,7 +47,12 @@
             "id": "mikanstudio",
             "name": "MikanStudio",
             "slot": "renderer",
-            "sources": [{ "kind": "bundled", "exe": "MikanStudio/mikan-studio.exe" }]
+            "sources": [
+                {
+                    "kind": "bundled",
+                    "exe": { "windows": "MikanStudio/mikan-studio.exe", "linux": "MikanStudio/mikan-studio" }
+                }
+            ]
         },
         {
             "id": "vnyan",
@@ -48,7 +64,7 @@
             "id": "warudo",
             "name": "Warudo",
             "slot": "renderer",
-            "sources": [{ "kind": "steam", "app_id": 2079120, "exe": "Warudo.exe" }],
+            "sources": [{ "kind": "steam", "app_id": 2079120, "exe": { "windows": "Warudo.exe" } }],
             "plugin": "warudo"
         },
         {
