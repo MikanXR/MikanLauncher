@@ -37,14 +37,17 @@ nvidia-runtime.txt and fetch-nvidia.sh: the list of what that takes beside the
 app, ONNX Runtime's CUDA provider library and the NVIDIA libraries it loads, and
 the script that fetches the list into a folder from nuget.org and NVIDIA's own
 site. No archive holds those libraries. The apps of one package must ship the
-same list, and a package whose apps disagree is refused. The list is copied to
-the package's root, where the launcher reads it.
+same list, and a package whose apps disagree is refused. The list and the script
+are copied to the package's root, where the launcher finds them: it runs the same
+fetch on a player's machine for a package that came without the second tree.
 
 The same fetch fills a second tree, which ships as an optional download and
 unpacks over the first: one nvidia/ folder beside the component folders, where
-each app looks after its own folder. The script is run with nothing of this
-run's environment but the path, since it comes out of a downloaded archive. It
-is a shell script, so the second tree is written on Linux alone.
+each app looks after its own folder. The folder also holds the list it was
+fetched from, which is how the launcher tells a filled folder from a missing or
+an outdated one. The script is run with nothing of this run's environment but
+the path, since it comes out of a downloaded archive. It is a shell script, so
+the second tree is written on Linux alone.
 
 A component in a private repository names, as "token_env", the environment
 variable holding a token that can read its releases. Its download runs under that
@@ -410,10 +413,12 @@ def main(argv=None):
         elif nvidia_lists:
             name, manifest, script = next(iter(nvidia_lists.values()))
             shutil.copy2(manifest, out / NVIDIA_MANIFEST)
+            shutil.copy2(script, out / NVIDIA_FETCH_SCRIPT)
 
             if not arguments.no_cuda:
                 try:
                     fetch_nvidia(manifest, script, cuda_out)
+                    shutil.copy2(manifest, cuda_out / NVIDIA_DIR / NVIDIA_MANIFEST)
                     fetched = sum(1 for path in (cuda_out / NVIDIA_DIR).rglob("*") if not path.is_dir())
                     lines.append(
                         f"- NVIDIA tree: {cuda_out.name}, {fetched} files in {NVIDIA_DIR}/ from {name}'s list"

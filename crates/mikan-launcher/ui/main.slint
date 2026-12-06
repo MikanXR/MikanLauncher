@@ -19,9 +19,21 @@ export struct SlotState {
     notice: string,
 }
 
+// What the package's NVIDIA libraries show right now.
+export struct NvidiaState {
+    // False when the package or the machine has no use for them.
+    shown: bool,
+    text: string,
+    // Empty when nothing is offered.
+    action-label: string,
+    action-enabled: bool,
+    notice: string,
+}
+
 export component MainWindow inherits Window {
     in property <[SlotRow]> rows;
     in property <[SlotState]> states;
+    in property <NvidiaState> nvidia;
     in property <string> launcher-version;
     in property <string> package-text;
     in property <bool> any-launchable;
@@ -31,6 +43,7 @@ export component MainWindow inherits Window {
     callback browse(slot: int);
     callback activate(slot: int);
     callback plugin-action(slot: int);
+    callback nvidia-action();
     callback launch-all();
     callback stop-all();
 
@@ -162,6 +175,38 @@ export component MainWindow inherits Window {
                     text: root.states[index].notice;
                     wrap: word-wrap;
                     color: #c05020;
+                }
+            }
+        }
+
+        if root.nvidia.shown: GroupBox {
+            title: "NVIDIA GPU";
+
+            VerticalBox {
+                padding: 0;
+
+                HorizontalBox {
+                    padding: 0;
+
+                    Text {
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        text: root.nvidia.text;
+                        wrap: word-wrap;
+                    }
+
+                    if root.nvidia.action-label != "": Button {
+                        text: root.nvidia.action-label;
+                        enabled: root.nvidia.action-enabled;
+                        clicked => {
+                            root.nvidia-action();
+                        }
+                    }
+                }
+
+                if root.nvidia.notice != "": Text {
+                    text: root.nvidia.notice;
+                    wrap: word-wrap;
                 }
             }
         }

@@ -238,7 +238,9 @@ class WholeRun(Scratch):
         cuda = self.root / "package-cuda"
 
         self.assertEqual((tree / "nvidia-runtime.txt").read_text(), "the list")
+        self.assertTrue(os.access(tree / "fetch-nvidia.sh", os.X_OK))
         self.assertEqual((cuda / "nvidia" / "fetched.txt").read_text(), "the list")
+        self.assertEqual((cuda / "nvidia" / "nvidia-runtime.txt").read_text(), "the list")
         self.assertEqual((cuda / "nvidia" / "licenses" / "license.txt").read_text(), "license\n")
         self.assertEqual(
             (cuda / "nvidia" / "token.txt").read_text(), "no token\n", "the script sees no token of this run"

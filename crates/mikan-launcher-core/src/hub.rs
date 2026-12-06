@@ -10,6 +10,8 @@ use serde::Serialize;
 use crate::LoadError;
 use crate::catalog::{AppEntry, CATALOG_NAME, Catalog, Slot, Source};
 use crate::locate::{self, Resolved, SteamApps, SteamInstall};
+use crate::nvidia::{self, Libraries};
+use crate::platform;
 use crate::plugins::{self, PluginPayload, PluginState};
 use crate::process::{self, ProcessTable};
 use crate::settings::Settings;
@@ -32,6 +34,8 @@ pub struct Environment {
     pub steam: Box<dyn SteamApps>,
     /// `VNyan`'s `security.json`, where the platform has one.
     pub vnyan_security: Option<PathBuf>,
+    /// Whether the machine runs an NVIDIA driver.
+    pub nvidia_driver: bool,
 }
 
 impl Environment {
@@ -57,6 +61,7 @@ impl Environment {
         Self {
             steam: Box::new(SteamInstall::locate()),
             vnyan_security,
+            nvidia_driver: platform::nvidia_driver_loaded(),
         }
     }
 }
@@ -76,6 +81,29 @@ pub enum SlotAction {
 pub enum PluginAction {
     Install,
     Update,
+}
+
+/// What the NVIDIA libraries' button does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NvidiaAction {
+    Download,
+    Retry,
+}
+
+/// Everything the window shows for the package's NVIDIA libraries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NvidiaView {
+    /// False when there is nothing to show: the package or the machine has no use for
+    /// the libraries.
+    pub shown: bool,
+    /// The state by name, for a reader that is not the window.
+    pub state: &'static str,
+    pub text: String,
+    pub action: Option<NvidiaAction>,
+    pub action_enabled: bool,
+    /// What a download brings with it. Empty when none is offered.
+    pub notice: String,
 }
 
 /// Everything the window shows for one slot.
@@ -122,6 +150,7 @@ pub struct Hub {
     slots: [SlotRuntime; 3],
     /// Apps this launcher started, kept so their exit is collected.
     children: Vec<Child>,
+    nvidia: Libraries,
     ticks: u32,
 }
 
@@ -136,6 +165,7 @@ impl Hub {
         settings_path: &Path,
         environment: Environment,
     ) -> Result<Self, LoadError> {
+        let nvidia = Libraries::open(package_root, environment.nvidia_driver);
         let mut hub = Self {
             catalog: Catalog::load(&package_root.join(CATALOG_NAME))?,
             settings: Settings::load(settings_path),
@@ -145,6 +175,7 @@ impl Hub {
             processes: ProcessTable::new()?,
             slots: Default::default(),
             children: Vec::new(),
+            nvidia,
             ticks: 0,
         };
 
@@ -272,10 +303,88 @@ impl Hub {
         self.check_plugin(slot);
     }
 
+    /// Starts the download of the package's NVIDIA libraries, when they are missing and
+    /// no app runs. An app reads them as it loads its first model, so none may be open
+    /// while they are put in place.
+    pub fn start_nvidia_fetch(&mut self) {
+        self.processes.refresh();
+
+        if !Slot::ALL.into_iter().any(|slot| self.is_running(slot)) {
+            self.nvidia.start_fetch();
+        }
+    }
+
+    /// What the window shows for the package's NVIDIA libraries.
+    #[must_use]
+    pub fn nvidia_view(&self) -> NvidiaView {
+        let idle = !Slot::ALL.into_iter().any(|slot| self.is_running(slot));
+        let offer = |text: String, action| NvidiaView {
+            shown: true,
+            state: "absent",
+            text,
+            action: Some(action),
+            action_enabled: idle,
+            notice: if idle {
+                "They are NVIDIA's software, under the CUDA and cuDNN license agreements. \
+                 Downloading them accepts those terms, and their texts are saved in the \
+                 package's nvidia/licenses folder."
+                    .to_owned()
+            } else {
+                "Stop the running apps before the download.".to_owned()
+            },
+        };
+        let report = |shown, state, text: String| NvidiaView {
+            shown,
+            state,
+            text,
+            action: None,
+            action_enabled: false,
+            notice: String::new(),
+        };
+
+        match self.nvidia.state() {
+            nvidia::State::Unavailable => report(false, "unavailable", String::new()),
+            nvidia::State::NoDriver => report(false, "no_driver", String::new()),
+            nvidia::State::Present => report(
+                true,
+                "present",
+                "The NVIDIA libraries are installed, so the apps run their models on the \
+                 NVIDIA card."
+                    .to_owned(),
+            ),
+            nvidia::State::Fetching(progress) => report(
+                true,
+                "fetching",
+                format!("Downloading the NVIDIA libraries: {progress}"),
+            ),
+            nvidia::State::Absent => {
+                // Tenths of a gigabyte, which is as fine as the size is worth showing
+                let tenths = self.nvidia.download_bytes() / 100_000_000;
+
+                offer(
+                    format!(
+                        "The apps run their models on the CPU. They use the NVIDIA card once the NVIDIA libraries are downloaded, {}.{} GB.",
+                        tenths / 10,
+                        tenths % 10
+                    ),
+                    NvidiaAction::Download,
+                )
+            }
+            nvidia::State::Failed(reason) => NvidiaView {
+                state: "failed",
+                ..offer(
+                    format!("The NVIDIA libraries could not be downloaded: {reason}"),
+                    NvidiaAction::Retry,
+                )
+            },
+        }
+    }
+
     /// The once-a-second pass: reads the process list, collects apps that exited, and
     /// looks again for apps that were not found.
     pub fn tick(&mut self) {
         self.processes.refresh();
+        self.nvidia.poll();
         self.children
             .retain_mut(|child| !matches!(child.try_wait(), Ok(Some(_))));
         self.ticks = self.ticks.wrapping_add(1);
