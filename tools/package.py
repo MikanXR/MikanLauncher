@@ -13,12 +13,13 @@ Usage: python tools/package.py --launcher <MikanLauncher binary> [--out <dir>]
   --out <dir>          the tree to write, package/ by default; replaced if present
   --platform <name>    the platform the tree is for, the one this runs on by default
   --cuda-out <dir>     the NVIDIA tree to write, <out>-cuda by default; replaced if
-                       present, and written only when a component has a cuda archive
+                       present, and written only when a component ships the list of
+                       what to fetch
   --components <file>  the pins, components.json by default
   --from-dir <dir>     a folder searched for each asset before GitHub, so an archive
                        built on this machine can stand in for a release
   --store <name>       the store the tree is for, steam by default
-  --no-cuda            leave the NVIDIA tree alone: no cuda archive is fetched and
+  --no-cuda            leave the NVIDIA tree alone: nothing is fetched for it and
                        nothing at --cuda-out is touched, for a second tree whose
                        NVIDIA tree another run already wrote
 
@@ -31,14 +32,19 @@ package. Every other component ships the same archive to every store. A package
 for a store other than Steam holds no Steamworks library: an archive that carries
 one is refused, since it was built for Steam.
 
-A component may also name a cuda archive per platform under "cuda": the libraries
-its models need to run on an NVIDIA card, which unpack over the component's own
-folder when it is installed alone. In the package they go to a second tree, which
-ships as an optional download and unpacks over the first. There the NVIDIA
-libraries of every component share one nvidia/ folder beside the component
-folders, where each app looks after its own folder, and the rest of each cuda
-archive keeps its place under the component's folder. Two components that carry
-the same NVIDIA library must carry the same bytes.
+An app that runs its models on an NVIDIA card ships, at the root of its archive,
+nvidia-runtime.txt and fetch-nvidia.sh: the list of what that takes beside the
+app, ONNX Runtime's CUDA provider library and the NVIDIA libraries it loads, and
+the script that fetches the list into a folder from nuget.org and NVIDIA's own
+site. No archive holds those libraries. The apps of one package must ship the
+same list, and a package whose apps disagree is refused. The list is copied to
+the package's root, where the launcher reads it.
+
+The same fetch fills a second tree, which ships as an optional download and
+unpacks over the first: one nvidia/ folder beside the component folders, where
+each app looks after its own folder. The script is run with nothing of this
+run's environment but the path, since it comes out of a downloaded archive. It
+is a shell script, so the second tree is written on Linux alone.
 
 A component in a private repository names, as "token_env", the environment
 variable holding a token that can read its releases. Its download runs under that
@@ -53,7 +59,6 @@ outside its folder. Exits 0 when the whole tree was written and 1 otherwise.
 
 import argparse
 import fnmatch
-import hashlib
 import json
 import os
 import posixpath
@@ -80,13 +85,14 @@ STEAMWORKS_LIBRARIES = ["steam_api64.dll", "libsteam_api.so"]
 DOWNLOAD_ATTEMPTS = 3
 DOWNLOAD_PAUSE_SECONDS = 5
 
-# The folder of the cuda tree the components' NVIDIA libraries share
+# The folder the apps of a package share for what the fetch brings, and where under it
+# NVIDIA's license texts go
 NVIDIA_DIR = "nvidia"
+NVIDIA_LICENSE_DIR = "nvidia/licenses"
 
-# What of a cuda archive is NVIDIA's: the libraries, at the archive's root, and the
-# folders their license texts sit in
-NVIDIA_LIBRARY_PATTERNS = ["libcu*.so*", "libnv*.so*"]
-NVIDIA_LICENSE_DIRS = ["nvidia-licenses", "licenses/nvidia"]
+# What an app ships at its root for the fetch: the list of archives, and the script
+NVIDIA_MANIFEST = "nvidia-runtime.txt"
+NVIDIA_FETCH_SCRIPT = "fetch-nvidia.sh"
 
 
 class Refused(Exception):
@@ -277,78 +283,41 @@ def extract_tar(archive, dest):
             target.chmod(0o755 if member.mode & 0o111 else 0o644)
 
 
-def is_nvidia_library(relative):
-    return len(relative.parts) == 1 and any(
-        fnmatch.fnmatch(relative.name, pattern) for pattern in NVIDIA_LIBRARY_PATTERNS
+def nvidia_fetch_of(component_dir):
+    """The list and the script an extracted app ships for the fetch, or None when it
+    ships neither. An app that ships one without the other is refused."""
+    manifest = component_dir / NVIDIA_MANIFEST
+    script = component_dir / NVIDIA_FETCH_SCRIPT
+
+    if not manifest.is_file() and not script.is_file():
+        return None
+
+    if not manifest.is_file() or not script.is_file():
+        raise Refused(f"it ships only one of {NVIDIA_MANIFEST} and {NVIDIA_FETCH_SCRIPT}")
+
+    return manifest, script
+
+
+def fetch_nvidia(manifest, script, cuda_out):
+    """Runs an app's fetch script over its list into the NVIDIA tree's shared folder."""
+    if os.name == "nt":
+        raise Refused("the fetch is a shell script, so the NVIDIA tree is written on Linux alone")
+
+    target = cuda_out / NVIDIA_DIR
+    target.mkdir(parents=True)
+
+    fetched = subprocess.run(
+        ["bash", str(script), str(manifest), str(target), str(cuda_out / NVIDIA_LICENSE_DIR)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={"PATH": os.environ.get("PATH", "")},
     )
 
+    if fetched.returncode != 0:
+        detail = (fetched.stderr.strip() or fetched.stdout.strip()).splitlines()
 
-def nvidia_license_path(relative):
-    """Where an NVIDIA license text goes under the shared folder, or None for any other
-    file."""
-    path = relative.as_posix()
-
-    for folder in NVIDIA_LICENSE_DIRS:
-        if path.startswith(folder + "/"):
-            return Path("licenses") / path[len(folder) + 1 :]
-
-    return None
-
-
-def digest(path):
-    """The hash of a file's bytes, read through a link to the file it names."""
-    hasher = hashlib.sha256()
-
-    with open(path, "rb") as file:
-        for block in iter(lambda: file.read(1 << 20), b""):
-            hasher.update(block)
-
-    return hasher.hexdigest()
-
-
-def place(source, target):
-    """Moves a file or a link to its place in the tree."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(source, target)
-
-
-def merge_cuda(extracted, component_dest, cuda_out, owners, component_name):
-    """Moves one component's extracted cuda archive into the cuda tree: its NVIDIA
-    libraries and their license texts to the shared folder, the rest under the
-    component's own folder. owners remembers which component supplied each shared file,
-    and a later component's copy of one must hold the same bytes."""
-    entries = sorted(path for path in extracted.rglob("*") if path.is_symlink() or path.is_file())
-
-    # The hashes are read before anything moves, since a link is read through its target
-    shared = {}
-
-    for path in entries:
-        relative = path.relative_to(extracted)
-
-        if is_nvidia_library(relative):
-            shared[path] = (Path(relative.name), digest(path))
-        elif (license_path := nvidia_license_path(relative)) is not None:
-            shared[path] = (license_path, digest(path))
-
-    for path in entries:
-        relative = path.relative_to(extracted)
-
-        if path not in shared:
-            place(path, cuda_out / component_dest / relative)
-
-            continue
-
-        shared_path, content = shared[path]
-        owner = owners.get(shared_path)
-
-        if owner is None:
-            owners[shared_path] = (component_name, content)
-            place(path, cuda_out / NVIDIA_DIR / shared_path)
-        elif owner[1] != content:
-            raise Refused(
-                f"{shared_path.as_posix()} differs between {owner[0]} and {component_name}: "
-                "the components must be built against the same NVIDIA libraries"
-            )
+        raise Refused(detail[-1] if detail else "the fetch script failed")
 
 
 def main(argv=None):
@@ -381,7 +350,8 @@ def main(argv=None):
 
     versions = {}
     lines = []
-    owners = {}
+    # The app each distinct list came from, and that app's list and script
+    nvidia_lists = {}
     failed = False
 
     with tempfile.TemporaryDirectory() as scratch:
@@ -422,32 +392,35 @@ def main(argv=None):
             versions[name] = version
             lines.append(f"- {name}: {version} from {archive.name}")
 
-            cuda_pattern = component.get("cuda", {}).get(platform)
-
-            if cuda_pattern is None or arguments.no_cuda:
-                continue
-
-            # The component is in the package, so its cuda archive is not optional: a
-            # package whose NVIDIA tree lacks one app's libraries runs that app on the CPU.
-            cuda_archive, _, reason = find_asset(component, cuda_pattern, arguments.from_dir, scratch)
-
-            if cuda_archive is None:
-                lines.append(f"- {name} cuda: MISSING, {reason}")
-                failed = True
-
-                continue
-
             try:
-                extracted = Path(tempfile.mkdtemp(dir=scratch))
-                extract(cuda_archive, extracted)
-                merge_cuda(extracted, Path(component["dest"]), cuda_out, owners, name)
+                nvidia_fetch = nvidia_fetch_of(out / component["dest"])
             except Refused as problem:
-                lines.append(f"- {name} cuda: REFUSED, {problem}")
+                lines.append(f"- {name}: REFUSED, {problem}")
                 failed = True
 
                 continue
 
-            lines.append(f"- {name} cuda: from {cuda_archive.name}")
+            if nvidia_fetch is not None:
+                nvidia_lists.setdefault(nvidia_fetch[0].read_bytes(), (name, *nvidia_fetch))
+
+        if len(nvidia_lists) > 1:
+            names = " and ".join(sorted(entry[0] for entry in nvidia_lists.values()))
+            lines.append(f"- NVIDIA tree: REFUSED, {names} ship different {NVIDIA_MANIFEST} lists")
+            failed = True
+        elif nvidia_lists:
+            name, manifest, script = next(iter(nvidia_lists.values()))
+            shutil.copy2(manifest, out / NVIDIA_MANIFEST)
+
+            if not arguments.no_cuda:
+                try:
+                    fetch_nvidia(manifest, script, cuda_out)
+                    fetched = sum(1 for path in (cuda_out / NVIDIA_DIR).rglob("*") if not path.is_dir())
+                    lines.append(
+                        f"- NVIDIA tree: {cuda_out.name}, {fetched} files in {NVIDIA_DIR}/ from {name}'s list"
+                    )
+                except Refused as problem:
+                    lines.append(f"- NVIDIA tree: REFUSED, {problem}")
+                    failed = True
 
     shutil.copy2(arguments.launcher, out / arguments.launcher.name)
     shutil.copy2(REPO / "catalog.json", out / "catalog.json")
@@ -456,10 +429,6 @@ def main(argv=None):
     )
 
     summary = "\n".join([f"Package components for {platform}, the {store} store:", *lines])
-
-    if cuda_out.exists() and not arguments.no_cuda:
-        shared = sum(1 for path in (cuda_out / NVIDIA_DIR).rglob("*") if not path.is_dir())
-        summary += f"\nNVIDIA tree: {cuda_out.name}, {shared} shared files in {NVIDIA_DIR}/"
 
     print(summary)
 

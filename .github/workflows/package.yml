@@ -133,7 +133,9 @@ jobs:
       # The first use of run.sh builds the container image
       - run: tools/steamrt/run.sh cargo build --release --locked -p mikan-launcher
       # The package script needs Python and gh alone, so it runs on the runner. It writes
-      # the package tree and, beside it, the tree of the optional NVIDIA libraries.
+      # the package tree and, beside it, the tree of the optional NVIDIA libraries, which
+      # it fetches from nuget.org and NVIDIA's own site with the script and the list the
+      # apps ship.
       - run: python3 tools/package.py --platform linux64 --launcher build-steamrt/target/release/MikanLauncher --out build-steamrt/dist/package
         env:
           GH_TOKEN: ${{ github.token }}
@@ -147,11 +149,14 @@ jobs:
           tools/steamrt/run.sh tools/steamrt/check_platform.sh dist/package
           tools/steamrt/run.sh dist/package/MikanLauncher --status --root dist/package
       # An artifact keeps neither the executable bits nor the links between a library's
-      # names, so each tree is uploaded as one tar file that does.
+      # names, so each tree is uploaded as one tar file that does. The NVIDIA tree is
+      # written only when an app of the package ships the list of what to fetch for it.
       - name: Archive the trees
         run: |
           tar -C build-steamrt/dist -cf MikanXR-Package-Linux.tar package
-          tar -C build-steamrt/dist -cf MikanXR-Package-Linux-Cuda.tar package-cuda
+          if [ -d build-steamrt/dist/package-cuda ]; then
+            tar -C build-steamrt/dist -cf MikanXR-Package-Linux-Cuda.tar package-cuda
+          fi
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: MikanXR-Package-Linux
@@ -161,9 +166,10 @@ jobs:
         with:
           name: MikanXR-Package-Linux-Cuda
           path: MikanXR-Package-Linux-Cuda.tar
+          if-no-files-found: ignore
           retention-days: 14
-      # The itch.io tree, around the same launcher. Its NVIDIA tree would be the one
-      # already written, since no component ships another to itch.io, so none is fetched.
+      # The itch.io tree, around the same launcher. Nothing is fetched for an NVIDIA tree:
+      # on itch.io the launcher fetches those libraries on the player's machine.
       - run: python3 tools/package.py --store itch --no-cuda --platform linux64 --launcher build-steamrt/target/release/MikanLauncher --out build-steamrt/dist/package-itch
         env:
           GH_TOKEN: ${{ github.token }}
@@ -179,7 +185,7 @@ jobs:
           build-steamrt/dist/package-itch/MikanLauncher --status --root build-steamrt/dist/package-itch
       # The tar files already uploaded give their room back to the runner's disk first
       - run: |
-          rm MikanXR-Package-Linux.tar MikanXR-Package-Linux-Cuda.tar
+          rm -f MikanXR-Package-Linux.tar MikanXR-Package-Linux-Cuda.tar
           tar -C build-steamrt/dist -cf MikanXR-Package-Linux-Itch.tar package-itch
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Tests of tools/package.py: archive extraction and its refusals, the NVIDIA tree, and a
-whole run from a folder of archives.
+"""Tests of tools/package.py: archive extraction and its refusals, the NVIDIA list and its
+fetch, and a whole run from a folder of archives.
 
     python tools/test_package.py
 """
@@ -21,6 +21,33 @@ import package  # noqa: E402
 
 # Symbolic links need a privilege on Windows that a test run may not hold
 LINKS = os.name != "nt"
+
+# The fetch is a shell script, which the package script runs on Linux alone
+SHELL = os.name != "nt"
+
+# A stand-in for an app's fetch script: it writes its list's lines, in place of fetching
+# them, into the folder it is given, and a license text into the other
+FETCH_SCRIPT = """#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p "$2" "$3"
+cp "$1" "$2/fetched.txt"
+echo "${GH_TOKEN:-no token}" > "$2/token.txt"
+echo license > "$3/license.txt"
+"""
+
+FAILING_FETCH_SCRIPT = """#!/usr/bin/env bash
+echo "the archive does not match its sha256" >&2
+exit 1
+"""
+
+
+def nvidia_app(name, manifest, script=FETCH_SCRIPT):
+    """The entries of an app archive that ships the fetch."""
+    return [
+        (name, "binary", 0o755),
+        ("nvidia-runtime.txt", manifest),
+        ("fetch-nvidia.sh", script, 0o755),
+    ]
 
 
 def write_tar(path, entries):
@@ -124,83 +151,6 @@ class ExtractZip(Scratch):
             package.extract(archive, self.root / "out")
 
 
-class MergeCuda(Scratch):
-    def cuda(self, name, entries):
-        """An extracted cuda archive."""
-        archive = self.root / f"{name}.tar.gz"
-        write_tar(archive, entries)
-        package.extract(archive, self.root / name)
-
-        return self.root / name
-
-    def test_nvidia_files_are_shared_and_the_rest_stays_with_the_component(self):
-        out = self.root / "cuda"
-        owners = {}
-        first = self.cuda(
-            "first",
-            [
-                ("libcudnn.so.9", "cudnn"),
-                ("libnvrtc.so.12", "nvrtc"),
-                ("libonnxruntime_providers_cuda.so", "provider one"),
-                ("nvidia-licenses/cudnn.txt", "license"),
-            ],
-        )
-        second = self.cuda(
-            "second",
-            [
-                ("libcudnn.so.9", "cudnn"),
-                ("libcufft.so.11", "cufft"),
-                ("libonnxruntime_providers_cuda.so", "provider two"),
-                ("licenses/nvidia/cudnn.txt", "license"),
-                ("licenses/onnxruntime/LICENSE", "ort"),
-            ],
-        )
-
-        package.merge_cuda(first, Path("One"), out, owners, "One")
-        package.merge_cuda(second, Path("Two"), out, owners, "Two")
-
-        self.assertEqual(
-            sorted(path.relative_to(out).as_posix() for path in out.rglob("*") if path.is_file()),
-            [
-                "One/libonnxruntime_providers_cuda.so",
-                "Two/libonnxruntime_providers_cuda.so",
-                "Two/licenses/onnxruntime/LICENSE",
-                "nvidia/libcudnn.so.9",
-                "nvidia/libcufft.so.11",
-                "nvidia/libnvrtc.so.12",
-                "nvidia/licenses/cudnn.txt",
-            ],
-        )
-        self.assertEqual((out / "One" / "libonnxruntime_providers_cuda.so").read_text(), "provider one")
-        self.assertEqual((out / "Two" / "libonnxruntime_providers_cuda.so").read_text(), "provider two")
-
-    def test_library_that_differs_between_components_is_refused(self):
-        out = self.root / "cuda"
-        owners = {}
-        first = self.cuda("first", [("libcudnn.so.9", "cudnn 9.5")])
-        second = self.cuda("second", [("libcudnn.so.9", "cudnn 9.6")])
-
-        package.merge_cuda(first, Path("One"), out, owners, "One")
-
-        with self.assertRaisesRegex(package.Refused, "differs between One and Two"):
-            package.merge_cuda(second, Path("Two"), out, owners, "Two")
-
-    @unittest.skipUnless(LINKS, "no symbolic links here")
-    def test_link_and_file_of_one_name_compare_by_what_they_hold(self):
-        out = self.root / "cuda"
-        owners = {}
-        first = self.cuda(
-            "first", [("libcudnn.so.9.5.1", "cudnn"), ("libcudnn.so.9", None, "libcudnn.so.9.5.1")]
-        )
-        second = self.cuda("second", [("libcudnn.so.9", "cudnn")])
-
-        package.merge_cuda(first, Path("One"), out, owners, "One")
-        package.merge_cuda(second, Path("Two"), out, owners, "Two")
-
-        self.assertTrue((out / "nvidia" / "libcudnn.so.9").is_symlink())
-        self.assertEqual((out / "nvidia" / "libcudnn.so.9").read_text(), "cudnn")
-
-
 class WholeRun(Scratch):
     def run_package(self, components, platform, store=None, extra=()):
         (self.root / "components.json").write_text(json.dumps({"components": components}))
@@ -223,10 +173,6 @@ class WholeRun(Scratch):
         archives = self.root / "archives"
         archives.mkdir()
         write_tar(archives / "App_1.2_Linux64.tar.gz", [("App", "binary", 0o755)])
-        write_tar(
-            archives / "App_1.2_Linux64_cuda.tar.gz",
-            [("libcudnn.so.9", "cudnn"), ("libonnxruntime_providers_cuda.so", "provider")],
-        )
 
         code = self.run_package(
             [
@@ -234,7 +180,6 @@ class WholeRun(Scratch):
                     "name": "App",
                     "repo": "nobody/app",
                     "assets": {"win64": "App_*_Win64.zip", "linux64": "App_*_Linux64.tar.gz"},
-                    "cuda": {"linux64": "App_*_Linux64_cuda.tar.gz"},
                     "dest": "App",
                 },
                 {
@@ -250,7 +195,6 @@ class WholeRun(Scratch):
         self.assertEqual(code, 0)
 
         tree = self.root / "package"
-        cuda = self.root / "package-cuda"
 
         self.assertTrue((tree / "App" / "App").is_file())
         self.assertTrue((tree / "MikanLauncher").is_file())
@@ -259,9 +203,8 @@ class WholeRun(Scratch):
         self.assertEqual(
             json.loads((tree / "package.json").read_text()), {"components": {"App": "1.2"}}
         )
-        self.assertTrue((cuda / "nvidia" / "libcudnn.so.9").is_file())
-        self.assertTrue((cuda / "App" / "libonnxruntime_providers_cuda.so").is_file())
-        self.assertFalse((tree / "App" / "libcudnn.so.9").exists())
+        self.assertFalse((tree / "nvidia-runtime.txt").exists(), "no app ships a list")
+        self.assertFalse((self.root / "package-cuda").exists())
 
     def test_missing_required_archive_fails_and_an_optional_one_is_skipped(self):
         (self.root / "archives").mkdir()
@@ -271,46 +214,68 @@ class WholeRun(Scratch):
         self.assertEqual(self.run_package([required], "linux64"), 1)
         self.assertEqual(self.run_package([{**required, "optional": True}], "linux64"), 0)
 
-    def test_no_cuda_leaves_the_nvidia_tree_as_it_stands(self):
+    def nvidia_components(self):
+        return [
+            {"name": name, "repo": f"nobody/{name.lower()}", "assets": {"linux64": f"{name}_*_Linux64.tar.gz"}, "dest": name}
+            for name in ("One", "Two")
+        ]
+
+    def nvidia_archives(self, first, second, script=FETCH_SCRIPT):
         archives = self.root / "archives"
         archives.mkdir()
-        write_tar(archives / "App_1.2_Linux64.tar.gz", [("App", "binary", 0o755)])
+        write_tar(archives / "One_1.0_Linux64.tar.gz", nvidia_app("One", first, script))
+        write_tar(archives / "Two_2.0_Linux64.tar.gz", nvidia_app("Two", second, script))
 
-        app = {
-            "name": "App",
-            "repo": "nobody/app",
-            "assets": {"linux64": "App_*_Linux64.tar.gz"},
-            "cuda": {"linux64": "App_*_Linux64_cuda.tar.gz"},
-            "dest": "App",
-        }
+    @unittest.skipUnless(SHELL, "the fetch is a shell script")
+    def test_one_list_is_fetched_once_into_the_shared_folder(self):
+        self.nvidia_archives("the list", "the list")
+        os.environ["GH_TOKEN"] = "a secret"
+        self.addCleanup(os.environ.pop, "GH_TOKEN")
+
+        self.assertEqual(self.run_package(self.nvidia_components(), "linux64"), 0)
+
+        tree = self.root / "package"
+        cuda = self.root / "package-cuda"
+
+        self.assertEqual((tree / "nvidia-runtime.txt").read_text(), "the list")
+        self.assertEqual((cuda / "nvidia" / "fetched.txt").read_text(), "the list")
+        self.assertEqual((cuda / "nvidia" / "licenses" / "license.txt").read_text(), "license\n")
+        self.assertEqual(
+            (cuda / "nvidia" / "token.txt").read_text(), "no token\n", "the script sees no token of this run"
+        )
+        self.assertEqual(sorted(path.name for path in cuda.iterdir()), ["nvidia"])
+        self.assertFalse((tree / "nvidia").exists())
+
+    def test_apps_that_ship_different_lists_are_refused(self):
+        self.nvidia_archives("one list", "another list")
+
+        self.assertEqual(self.run_package(self.nvidia_components(), "linux64", extra=["--no-cuda"]), 1)
+
+    def test_app_that_ships_the_list_without_the_script_is_refused(self):
+        archives = self.root / "archives"
+        archives.mkdir()
+        write_tar(
+            archives / "One_1.0_Linux64.tar.gz", [("One", "binary", 0o755), ("nvidia-runtime.txt", "the list")]
+        )
+
+        self.assertEqual(self.run_package([self.nvidia_components()[0]], "linux64", extra=["--no-cuda"]), 1)
+
+    @unittest.skipUnless(SHELL, "the fetch is a shell script")
+    def test_failed_fetch_fails_the_run(self):
+        self.nvidia_archives("the list", "the list", FAILING_FETCH_SCRIPT)
+
+        self.assertEqual(self.run_package(self.nvidia_components(), "linux64"), 1)
+
+    def test_no_cuda_leaves_the_nvidia_tree_as_it_stands(self):
+        self.nvidia_archives("the list", "the list")
         cuda = self.root / "package-cuda"
         cuda.mkdir()
         (cuda / "kept.txt").write_text("another run's tree")
 
-        self.assertEqual(self.run_package([app], "linux64", extra=["--no-cuda"]), 0)
-        self.assertTrue((self.root / "package" / "App" / "App").is_file())
+        self.assertEqual(self.run_package(self.nvidia_components(), "linux64", extra=["--no-cuda"]), 0)
+        self.assertEqual((self.root / "package" / "nvidia-runtime.txt").read_text(), "the list")
         self.assertEqual((cuda / "kept.txt").read_text(), "another run's tree")
-
-    def test_missing_cuda_archive_of_a_packaged_component_fails(self):
-        archives = self.root / "archives"
-        archives.mkdir()
-        write_tar(archives / "App_1.2_Linux64.tar.gz", [("App", "binary", 0o755)])
-
-        code = self.run_package(
-            [
-                {
-                    "name": "App",
-                    "repo": "nobody/app",
-                    "assets": {"linux64": "App_*_Linux64.tar.gz"},
-                    "cuda": {"linux64": "App_*_Linux64_cuda.tar.gz"},
-                    "dest": "App",
-                    "optional": True,
-                }
-            ],
-            "linux64",
-        )
-
-        self.assertEqual(code, 1)
+        self.assertFalse((cuda / "nvidia").exists())
 
     def store_components(self):
         """A component that ships its own archive to itch, and one that ships the same
