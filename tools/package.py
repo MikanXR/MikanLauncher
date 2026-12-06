@@ -8,7 +8,7 @@ launcher and its catalog, and writes package.json naming each component's versio
 Usage: python tools/package.py --launcher <MikanLauncher binary> [--out <dir>]
                                [--platform win64|linux64] [--cuda-out <dir>]
                                [--components <file>] [--from-dir <dir>]
-                               [--store steam|itch]
+                               [--store steam|itch] [--no-cuda]
   --launcher <file>    the built launcher to ship
   --out <dir>          the tree to write, package/ by default; replaced if present
   --platform <name>    the platform the tree is for, the one this runs on by default
@@ -18,6 +18,9 @@ Usage: python tools/package.py --launcher <MikanLauncher binary> [--out <dir>]
   --from-dir <dir>     a folder searched for each asset before GitHub, so an archive
                        built on this machine can stand in for a release
   --store <name>       the store the tree is for, steam by default
+  --no-cuda            leave the NVIDIA tree alone: no cuda archive is fetched and
+                       nothing at --cuda-out is touched, for a second tree whose
+                       NVIDIA tree another run already wrote
 
 A component names its archive per platform under "assets". One with no archive for
 the platform is not part of that platform's package, and is reported as such.
@@ -343,6 +346,7 @@ def main(argv=None):
     parser.add_argument("--components", type=Path, default=REPO / "components.json")
     parser.add_argument("--from-dir", type=Path)
     parser.add_argument("--store", choices=STORES, default=STORES[0])
+    parser.add_argument("--no-cuda", action="store_true")
     arguments = parser.parse_args(argv)
 
     if not arguments.launcher.is_file():
@@ -355,7 +359,7 @@ def main(argv=None):
     out = arguments.out
     cuda_out = arguments.cuda_out or out.with_name(out.name + "-cuda")
 
-    for tree in (out, cuda_out):
+    for tree in (out,) if arguments.no_cuda else (out, cuda_out):
         if tree.exists():
             shutil.rmtree(tree)
 
@@ -406,7 +410,7 @@ def main(argv=None):
 
             cuda_pattern = component.get("cuda", {}).get(platform)
 
-            if cuda_pattern is None:
+            if cuda_pattern is None or arguments.no_cuda:
                 continue
 
             # The component is in the package, so its cuda archive is not optional: a
@@ -439,7 +443,7 @@ def main(argv=None):
 
     summary = "\n".join([f"Package components for {platform}, the {store} store:", *lines])
 
-    if cuda_out.exists():
+    if cuda_out.exists() and not arguments.no_cuda:
         shared = sum(1 for path in (cuda_out / NVIDIA_DIR).rglob("*") if not path.is_dir())
         summary += f"\nNVIDIA tree: {cuda_out.name}, {shared} shared files in {NVIDIA_DIR}/"
 

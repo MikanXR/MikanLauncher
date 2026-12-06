@@ -202,7 +202,7 @@ class MergeCuda(Scratch):
 
 
 class WholeRun(Scratch):
-    def run_package(self, components, platform, store=None):
+    def run_package(self, components, platform, store=None, extra=()):
         (self.root / "components.json").write_text(json.dumps({"components": components}))
         launcher = self.root / "MikanLauncher"
         launcher.write_text("launcher")
@@ -215,6 +215,7 @@ class WholeRun(Scratch):
                 "--components", str(self.root / "components.json"),
                 "--from-dir", str(self.root / "archives"),
                 *(["--store", store] if store else []),
+                *extra,
             ]
         )
 
@@ -269,6 +270,26 @@ class WholeRun(Scratch):
 
         self.assertEqual(self.run_package([required], "linux64"), 1)
         self.assertEqual(self.run_package([{**required, "optional": True}], "linux64"), 0)
+
+    def test_no_cuda_leaves_the_nvidia_tree_as_it_stands(self):
+        archives = self.root / "archives"
+        archives.mkdir()
+        write_tar(archives / "App_1.2_Linux64.tar.gz", [("App", "binary", 0o755)])
+
+        app = {
+            "name": "App",
+            "repo": "nobody/app",
+            "assets": {"linux64": "App_*_Linux64.tar.gz"},
+            "cuda": {"linux64": "App_*_Linux64_cuda.tar.gz"},
+            "dest": "App",
+        }
+        cuda = self.root / "package-cuda"
+        cuda.mkdir()
+        (cuda / "kept.txt").write_text("another run's tree")
+
+        self.assertEqual(self.run_package([app], "linux64", extra=["--no-cuda"]), 0)
+        self.assertTrue((self.root / "package" / "App" / "App").is_file())
+        self.assertEqual((cuda / "kept.txt").read_text(), "another run's tree")
 
     def test_missing_cuda_archive_of_a_packaged_component_fails(self):
         archives = self.root / "archives"

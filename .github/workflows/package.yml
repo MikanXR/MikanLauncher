@@ -1,6 +1,11 @@
 # Builds the release launcher with the official branding and assembles the package tree around it from the release
 # archives components.json pins, once per platform. A manual run is a dry run of the same
 # steps. Each tree is kept as a workflow artifact. Upload to Steam is not part of this workflow.
+#
+# Each platform's job assembles a second tree for itch.io, which takes the archive a
+# component ships to that store and holds no Steamworks library. A manual run hands both
+# itch.io trees to butler: as a dry run that uploads nothing, or as a push to the itch.io
+# project when the run's publish_itch input is set. A tag never pushes to itch.io.
 name: Package
 
 on:
@@ -8,12 +13,24 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      publish_itch:
+        description: Push the itch.io packages to itch.io
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: always
+  # The itch.io project the packages are pushed to, and the channel of each platform.
+  # itch.io reads a channel's platform from its name.
+  ITCH_PROJECT: mikanxr/mikanxr
+  ITCH_CHANNEL_WINDOWS: windows
+  ITCH_CHANNEL_LINUX: linux
+  # The butler release the push runs
+  BUTLER_VERSION: 15.32.0
 
 jobs:
   package:
@@ -57,6 +74,16 @@ jobs:
         with:
           name: MikanXR-Package
           path: package
+          retention-days: 14
+      # The itch.io tree, around the same launcher
+      - run: python tools/package.py --store itch --launcher target/release/MikanLauncher.exe --out package-itch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIKANSTUDIO_RELEASE_TOKEN: ${{ secrets.MIKANSTUDIO_RELEASE_TOKEN }}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: MikanXR-Package-Itch
+          path: package-itch
           retention-days: 14
 
   # The Linux package: the launcher built inside the steamrt4 SDK container, the build
@@ -129,3 +156,73 @@ jobs:
           name: MikanXR-Package-Linux-Cuda
           path: MikanXR-Package-Linux-Cuda.tar
           retention-days: 14
+      # The itch.io tree, around the same launcher. Its NVIDIA tree would be the one
+      # already written, since no component ships another to itch.io, so none is fetched.
+      - run: python3 tools/package.py --store itch --no-cuda --platform linux64 --launcher build-steamrt/target/release/MikanLauncher --out build-steamrt/dist/package-itch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIKANSTUDIO_RELEASE_TOKEN: ${{ secrets.MIKANSTUDIO_RELEASE_TOKEN }}
+      # An itch.io player runs the package on their own machine, with no Steam runtime
+      # around it, so the launcher also starts on the runner itself. The Platform image
+      # still bounds what the tree may link.
+      - name: Check the itch.io package
+        env:
+          MIKAN_STEAMRT_IMAGE: platform
+        run: |
+          tools/steamrt/run.sh tools/steamrt/check_platform.sh dist/package-itch
+          build-steamrt/dist/package-itch/MikanLauncher --status --root build-steamrt/dist/package-itch
+      # The tar files already uploaded give their room back to the runner's disk first
+      - run: |
+          rm MikanXR-Package-Linux.tar MikanXR-Package-Linux-Cuda.tar
+          tar -C build-steamrt/dist -cf MikanXR-Package-Linux-Itch.tar package-itch
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: MikanXR-Package-Linux-Itch
+          path: MikanXR-Package-Linux-Itch.tar
+          retention-days: 14
+
+  # Hands the two itch.io trees to butler. Every manual run goes as far as a dry run,
+  # which walks each tree and uploads nothing. The push itself runs only with the
+  # publish_itch input set, in the MikanXR organization, and is the only step that reads
+  # the butler key.
+  itch:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [package, package-linux]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: MikanXR-Package-Itch
+          path: itch/windows
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: MikanXR-Package-Linux-Itch
+          path: itch
+      # The tar file keeps the executable bits and the links, which butler carries.
+      - name: Unpack the Linux tree
+        run: |
+          mkdir itch/linux
+          tar -C itch/linux --strip-components=1 -xf itch/MikanXR-Package-Linux-Itch.tar
+          rm itch/MikanXR-Package-Linux-Itch.tar
+      - name: Install butler
+        run: |
+          curl --fail --location --silent --show-error --output butler.zip "https://broth.itch.zone/butler/linux-amd64/${BUTLER_VERSION}/archive/default"
+          unzip -q butler.zip -d "${RUNNER_TEMP}/butler"
+          chmod +x "${RUNNER_TEMP}/butler/butler"
+          echo "${RUNNER_TEMP}/butler" >> "${GITHUB_PATH}"
+          "${RUNNER_TEMP}/butler/butler" --version
+      # The version itch.io shows for the upload: the launcher's own
+      - name: Read the launcher version
+        run: echo "PACKAGE_VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml', 'rb'))['workspace']['package']['version'])")" >> "${GITHUB_ENV}"
+      - name: Dry run
+        run: |
+          butler push --dry-run itch/windows "${ITCH_PROJECT}:${ITCH_CHANNEL_WINDOWS}" --userversion "${PACKAGE_VERSION}"
+          butler push --dry-run itch/linux "${ITCH_PROJECT}:${ITCH_CHANNEL_LINUX}" --userversion "${PACKAGE_VERSION}"
+      - name: Push to itch.io
+        if: inputs.publish_itch && github.repository_owner == 'MikanXR'
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+        run: |
+          butler push itch/windows "${ITCH_PROJECT}:${ITCH_CHANNEL_WINDOWS}" --userversion "${PACKAGE_VERSION}"
+          butler push itch/linux "${ITCH_PROJECT}:${ITCH_CHANNEL_LINUX}" --userversion "${PACKAGE_VERSION}"
