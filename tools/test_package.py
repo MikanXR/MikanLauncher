@@ -202,7 +202,7 @@ class MergeCuda(Scratch):
 
 
 class WholeRun(Scratch):
-    def run_package(self, components, platform):
+    def run_package(self, components, platform, store=None):
         (self.root / "components.json").write_text(json.dumps({"components": components}))
         launcher = self.root / "MikanLauncher"
         launcher.write_text("launcher")
@@ -214,6 +214,7 @@ class WholeRun(Scratch):
                 "--platform", platform,
                 "--components", str(self.root / "components.json"),
                 "--from-dir", str(self.root / "archives"),
+                *(["--store", store] if store else []),
             ]
         )
 
@@ -289,6 +290,81 @@ class WholeRun(Scratch):
         )
 
         self.assertEqual(code, 1)
+
+    def store_components(self):
+        """A component that ships its own archive to itch, and one that ships the same
+        archive to every store."""
+        return [
+            {
+                "name": "App",
+                "repo": "nobody/app",
+                "assets": {"win64": "App_*_Win64.zip", "linux64": "App_*_Linux64.tar.gz"},
+                "stores": {"itch": {"linux64": "App_*_Linux64_Itch.tar.gz"}},
+                "dest": "App",
+            },
+            {
+                "name": "Tool",
+                "repo": "nobody/tool",
+                "assets": {"linux64": "Tool_*_Linux64.tar.gz"},
+                "dest": "Tool",
+            },
+        ]
+
+    def test_store_picks_its_own_archive_and_the_default_takes_the_other(self):
+        archives = self.root / "archives"
+        archives.mkdir()
+        write_tar(archives / "App_1.2_Linux64.tar.gz", [("App", "steam build", 0o755)])
+        write_tar(archives / "App_1.2_Linux64_Itch.tar.gz", [("App", "itch build", 0o755)])
+        write_tar(archives / "Tool_3.0_Linux64.tar.gz", [("Tool", "tool", 0o755)])
+
+        self.assertEqual(self.run_package(self.store_components(), "linux64", "itch"), 0)
+        self.assertEqual((self.root / "package" / "App" / "App").read_text(), "itch build")
+        self.assertEqual((self.root / "package" / "Tool" / "Tool").read_text(), "tool")
+
+        self.assertEqual(self.run_package(self.store_components(), "linux64"), 0)
+        self.assertEqual((self.root / "package" / "App" / "App").read_text(), "steam build")
+        self.assertEqual((self.root / "package" / "Tool" / "Tool").read_text(), "tool")
+
+    def test_store_entry_stands_in_for_the_assets_on_every_platform(self):
+        archives = self.root / "archives"
+        archives.mkdir()
+
+        with zipfile.ZipFile(archives / "App_1.2_Win64.zip", "w") as bundle:
+            bundle.writestr("App.exe", "steam build")
+
+        components = [self.store_components()[0]]
+
+        self.assertEqual(self.run_package(components, "win64", "itch"), 0)
+        self.assertFalse((self.root / "package" / "App").exists(), "the itch entry names no Windows archive")
+
+        self.assertEqual(self.run_package(components, "win64", "steam"), 0)
+        self.assertEqual((self.root / "package" / "App" / "App.exe").read_text(), "steam build")
+
+    def test_steamworks_library_is_refused_outside_steam(self):
+        archives = self.root / "archives"
+        archives.mkdir()
+        write_tar(
+            archives / "Tool_3.0_Linux64.tar.gz",
+            [("Tool", "tool", 0o755), ("./libsteam_api.so", "steamworks")],
+        )
+
+        with zipfile.ZipFile(archives / "Tool_3.0_Win64.zip", "w") as bundle:
+            bundle.writestr("Tool.exe", "tool")
+            bundle.writestr("bin/steam_api64.dll", "steamworks")
+
+        tool = {
+            "name": "Tool",
+            "repo": "nobody/tool",
+            "assets": {"win64": "Tool_*_Win64.zip", "linux64": "Tool_*_Linux64.tar.gz"},
+            "dest": "Tool",
+            "optional": True,
+        }
+
+        for platform in ("linux64", "win64"):
+            with self.subTest(platform=platform):
+                self.assertEqual(self.run_package([tool], platform, "itch"), 1)
+                self.assertFalse((self.root / "package" / "Tool").exists(), "nothing is written from it")
+                self.assertEqual(self.run_package([tool], platform, "steam"), 0)
 
 
 if __name__ == "__main__":

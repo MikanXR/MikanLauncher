@@ -35,6 +35,12 @@
                 "win64": "MikanStudio_*_Win64.zip",
                 "linux64": "MikanStudio_*_Linux64.tar.gz"
             },
+            "stores": {
+                "itch": {
+                    "win64": "MikanStudio_*_Win64_Itch.zip",
+                    "linux64": "MikanStudio_*_Linux64_Itch.tar.gz"
+                }
+            },
             "dest": "MikanStudio",
             "token_env": "MIKANSTUDIO_RELEASE_TOKEN",
             "optional": true
