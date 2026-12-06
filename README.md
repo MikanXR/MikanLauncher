@@ -121,10 +121,10 @@ python tools/package.py --store itch --launcher target/release/MikanLauncher.exe
 
 The Package workflow assembles an itch.io tree in each platform's job, after the Steam one and around the same launcher, and keeps them as the `MikanXR-Package-Itch` and `MikanXR-Package-Linux-Itch` artifacts. The Linux one is assembled with `--no-cuda`, which fetches no NVIDIA archive and leaves the tree at `--cuda-out` as it stands, is checked in the Platform image, and has its launcher started on the runner itself, since an itch.io player runs it with no Steam runtime around it.
 
-A manual run then hands both trees to butler in the `itch` job. Without the run's `publish_itch` input it is a dry run, which walks each tree, uploads nothing, and reads no key. With the input set, in the `MikanXR` organization, it pushes the Windows tree and the Linux tree to the channels the workflow's `ITCH_PROJECT`, `ITCH_CHANNEL_WINDOWS`, and `ITCH_CHANNEL_LINUX` values name, under the launcher's version, with the key in the `BUTLER_API_KEY` secret. A tag never pushes to itch.io. `BUTLER_VERSION` pins the butler release.
+A manual run then hands both trees to butler in the `itch` job. Every such run starts with a dry run, which walks each tree, uploads nothing, and reads no key. The run's `publish_itch` input then names what is pushed, in the `MikanXR` organization alone: `none` by default, `windows`, `linux`, or `all`. A pushed tree goes to the channel the workflow's `ITCH_PROJECT`, `ITCH_CHANNEL_WINDOWS`, and `ITCH_CHANNEL_LINUX` values name, under the launcher's version, with the key in the `BUTLER_API_KEY` secret. A tag never pushes to itch.io. `BUTLER_VERSION` pins the butler release.
 
 ```sh
-gh workflow run package.yml -f publish_itch=true
+gh workflow run package.yml -f publish_itch=windows
 ```
 
 Not in the itch.io package yet: the Linux NVIDIA tree, which is an optional Steam depot, and a `libjpeg.so.62` for the MikanXR editor's Linux build, which the Steam runtime supplies and a player's own system may not.

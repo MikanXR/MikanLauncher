@@ -4,8 +4,9 @@
 #
 # Each platform's job assembles a second tree for itch.io, which takes the archive a
 # component ships to that store and holds no Steamworks library. A manual run hands both
-# itch.io trees to butler: as a dry run that uploads nothing, or as a push to the itch.io
-# project when the run's publish_itch input is set. A tag never pushes to itch.io.
+# itch.io trees to butler: as a dry run that uploads nothing, and then as a push to the
+# itch.io project of the channels the run's publish_itch input names. A tag never pushes
+# to itch.io.
 name: Package
 
 on:
@@ -15,9 +16,14 @@ on:
   workflow_dispatch:
     inputs:
       publish_itch:
-        description: Push the itch.io packages to itch.io
-        type: boolean
-        default: false
+        description: The itch.io channels to push
+        type: choice
+        options:
+          - none
+          - windows
+          - linux
+          - all
+        default: none
 
 permissions:
   contents: read
@@ -182,9 +188,9 @@ jobs:
           retention-days: 14
 
   # Hands the two itch.io trees to butler. Every manual run goes as far as a dry run,
-  # which walks each tree and uploads nothing. The push itself runs only with the
-  # publish_itch input set, in the MikanXR organization, and is the only step that reads
-  # the butler key.
+  # which walks each tree and uploads nothing. A push runs only for a channel the
+  # publish_itch input names, in the MikanXR organization, and the push steps are the only
+  # ones that read the butler key.
   itch:
     if: github.event_name == 'workflow_dispatch'
     needs: [package, package-linux]
@@ -219,10 +225,13 @@ jobs:
         run: |
           butler push --dry-run itch/windows "${ITCH_PROJECT}:${ITCH_CHANNEL_WINDOWS}" --userversion "${PACKAGE_VERSION}"
           butler push --dry-run itch/linux "${ITCH_PROJECT}:${ITCH_CHANNEL_LINUX}" --userversion "${PACKAGE_VERSION}"
-      - name: Push to itch.io
-        if: inputs.publish_itch && github.repository_owner == 'MikanXR'
+      - name: Push the Windows channel to itch.io
+        if: (inputs.publish_itch == 'windows' || inputs.publish_itch == 'all') && github.repository_owner == 'MikanXR'
         env:
           BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
-        run: |
-          butler push itch/windows "${ITCH_PROJECT}:${ITCH_CHANNEL_WINDOWS}" --userversion "${PACKAGE_VERSION}"
-          butler push itch/linux "${ITCH_PROJECT}:${ITCH_CHANNEL_LINUX}" --userversion "${PACKAGE_VERSION}"
+        run: butler push itch/windows "${ITCH_PROJECT}:${ITCH_CHANNEL_WINDOWS}" --userversion "${PACKAGE_VERSION}"
+      - name: Push the Linux channel to itch.io
+        if: (inputs.publish_itch == 'linux' || inputs.publish_itch == 'all') && github.repository_owner == 'MikanXR'
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+        run: butler push itch/linux "${ITCH_PROJECT}:${ITCH_CHANNEL_LINUX}" --userversion "${PACKAGE_VERSION}"
