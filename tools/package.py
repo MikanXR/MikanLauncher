@@ -62,6 +62,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -74,6 +75,10 @@ STORES = ["steam", "itch"]
 
 # The Steamworks runtime library by its name on each platform
 STEAMWORKS_LIBRARIES = ["steam_api64.dll", "libsteam_api.so"]
+
+# How many times a release download is tried, and the pause between two tries
+DOWNLOAD_ATTEMPTS = 3
+DOWNLOAD_PAUSE_SECONDS = 5
 
 # The folder of the cuda tree the components' NVIDIA libraries share
 NVIDIA_DIR = "nvidia"
@@ -107,15 +112,24 @@ def find_asset(component, pattern, from_dir, scratch):
     if not tag:
         return None, None, "no release is pinned"
 
-    target = Path(tempfile.mkdtemp(dir=scratch))
+    # A large archive's download can be cut off part way, so a failed one is tried again
+    # into a folder of its own.
+    for attempt in range(DOWNLOAD_ATTEMPTS):
+        if attempt:
+            time.sleep(DOWNLOAD_PAUSE_SECONDS)
 
-    fetched = subprocess.run(
-        ["gh", "release", "download", tag, "-R", component["repo"], "-p", pattern, "-D", str(target)],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=download_environment(component),
-    )
+        target = Path(tempfile.mkdtemp(dir=scratch))
+
+        fetched = subprocess.run(
+            ["gh", "release", "download", tag, "-R", component["repo"], "-p", pattern, "-D", str(target)],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=download_environment(component),
+        )
+
+        if fetched.returncode == 0:
+            break
 
     if fetched.returncode != 0:
         return None, None, fetched.stderr.strip() or "the download failed"
