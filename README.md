@@ -109,7 +109,25 @@ cargo build --release -p mikan-launcher
 python tools/package.py --launcher target/release/MikanLauncher.exe --from-dir <folder of locally built zips>
 ```
 
-`--from-dir` lets an archive built on this machine stand in for a release. The Package workflow runs the same script on a `v*` tag or by hand, once per platform, and keeps each tree as an artifact. Upload to Steam is not part of it yet. `python tools/test_package.py` runs the script's own tests.
+`--from-dir` lets an archive built on this machine stand in for a release, and such an archive's own name gives the version `package.json` records. A release download that fails is tried three times. The Package workflow runs the same script on a `v*` tag or by hand, once per platform, and keeps each tree as an artifact. Upload to Steam is not part of it yet. `python tools/test_package.py` runs the script's own tests.
+
+### The itch.io package
+
+`--store steam|itch` names the store the tree is for, `steam` by default. A component that ships a different archive to a store names it in `components.json` under `stores`, by store and then by platform, and that entry stands in for its `assets` in that store's package. MikanStudio names its `_Itch` archives there, which hold no Steam backend and carry the relay service's address. Every other component ships the same archive to every store. A package for a store other than Steam refuses any archive that holds a Steamworks library.
+
+```sh
+python tools/package.py --store itch --launcher target/release/MikanLauncher.exe --out package-itch
+```
+
+The Package workflow assembles an itch.io tree in each platform's job, after the Steam one and around the same launcher, and keeps them as the `MikanXR-Package-Itch` and `MikanXR-Package-Linux-Itch` artifacts. The Linux one is assembled with `--no-cuda`, which fetches no NVIDIA archive and leaves the tree at `--cuda-out` as it stands, is checked in the Platform image, and has its launcher started on the runner itself, since an itch.io player runs it with no Steam runtime around it.
+
+A manual run then hands both trees to butler in the `itch` job. Without the run's `publish_itch` input it is a dry run, which walks each tree, uploads nothing, and reads no key. With the input set, in the `MikanXR` organization, it pushes the Windows tree and the Linux tree to the channels the workflow's `ITCH_PROJECT`, `ITCH_CHANNEL_WINDOWS`, and `ITCH_CHANNEL_LINUX` values name, under the launcher's version, with the key in the `BUTLER_API_KEY` secret. A tag never pushes to itch.io. `BUTLER_VERSION` pins the butler release.
+
+```sh
+gh workflow run package.yml -f publish_itch=true
+```
+
+Not in the itch.io package yet: the Linux NVIDIA tree, which is an optional Steam depot, and a `libjpeg.so.62` for the MikanXR editor's Linux build, which the Steam runtime supplies and a player's own system may not.
 
 ### The Linux package
 
