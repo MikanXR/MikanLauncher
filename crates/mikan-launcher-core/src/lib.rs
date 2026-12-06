@@ -4,6 +4,7 @@
 pub mod catalog;
 pub mod hub;
 pub mod locate;
+pub mod nvidia;
 pub mod platform;
 pub mod plugins;
 pub mod process;

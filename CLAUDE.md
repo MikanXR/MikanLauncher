@@ -10,6 +10,7 @@ Guidance for Claude Code when working in this repository. MikanLauncher is the t
 	- `locate.rs`: finding an app's executable (browsed path, bundled, Steam)
 	- `process.rs`: launch, running state by executable path, stop
 	- `plugins.rs`: plugin state by content comparison, and install
+	- `nvidia.rs`: the package's NVIDIA libraries, their fetch through the package's script, and the links the app folders get
 	- `platform/`: the calls each OS spells its own way, the only place `unsafe` is allowed
 	- `hub.rs`: the state behind the window, and what each slot shows and offers
 - `crates/mikan-launcher`: the window (`ui/main.slint`) and its wiring to the hub

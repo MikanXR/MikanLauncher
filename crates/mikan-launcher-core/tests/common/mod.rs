@@ -80,10 +80,20 @@ impl SteamApps for NoSteam {
     }
 }
 
-/// A machine with no Steam and, optionally, a `VNyan` security file.
+/// A machine with no Steam and no NVIDIA driver and, optionally, a `VNyan` security
+/// file.
 pub fn environment(vnyan_security: Option<PathBuf>) -> Environment {
     Environment {
         steam: Box::new(NoSteam),
         vnyan_security,
+        nvidia_driver: false,
+    }
+}
+
+/// A machine with no Steam, with or without an NVIDIA driver.
+pub fn nvidia_environment(nvidia_driver: bool) -> Environment {
+    Environment {
+        nvidia_driver,
+        ..environment(None)
     }
 }

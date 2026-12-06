@@ -1,4 +1,4 @@
-import { AboutSlint, Button, ComboBox, GroupBox, HorizontalBox, VerticalBox } from "std-widgets.slint";
+import { AboutSlint, Button, ComboBox, GroupBox, HorizontalBox, ScrollView, VerticalBox } from "std-widgets.slint";
 
 // What a slot offers. Set once: the list keeps its own selection afterwards.
 export struct SlotRow {
@@ -19,9 +19,21 @@ export struct SlotState {
     notice: string,
 }
 
+// What the package's NVIDIA libraries show right now.
+export struct NvidiaState {
+    // False when the package or the machine has no use for them.
+    shown: bool,
+    text: string,
+    // Empty when nothing is offered.
+    action-label: string,
+    action-enabled: bool,
+    notice: string,
+}
+
 export component MainWindow inherits Window {
     in property <[SlotRow]> rows;
     in property <[SlotState]> states;
+    in property <NvidiaState> nvidia;
     in property <string> launcher-version;
     in property <string> package-text;
     in property <bool> any-launchable;
@@ -31,6 +43,7 @@ export component MainWindow inherits Window {
     callback browse(slot: int);
     callback activate(slot: int);
     callback plugin-action(slot: int);
+    callback nvidia-action();
     callback launch-all();
     callback stop-all();
 
@@ -99,69 +112,115 @@ export component MainWindow inherits Window {
             }
         }
 
-        for row[index] in root.rows: GroupBox {
-            title: row.title;
+        // The slots and what follows them scroll, so the window fits a screen shorter
+        // than everything it holds, and the buttons under them stay in reach.
+        ScrollView {
+            vertical-stretch: 1;
+            // A scroll view asks for no room of its own. It asks for what it holds here,
+            // so the window opens showing everything where the screen has the room.
+            preferred-height: content.preferred-height;
+            min-height: 120px;
 
-            VerticalBox {
+            content := VerticalBox {
                 padding: 0;
 
-                HorizontalBox {
-                    padding: 0;
+                for row[index] in root.rows: GroupBox {
+                    title: row.title;
 
-                    ComboBox {
-                        horizontal-stretch: 1;
-                        model: row.options;
-                        current-index: row.selected;
-                        selected => {
-                            root.select(index, self.current-index);
+                    VerticalBox {
+                        padding: 0;
+
+                        HorizontalBox {
+                            padding: 0;
+
+                            ComboBox {
+                                horizontal-stretch: 1;
+                                model: row.options;
+                                current-index: row.selected;
+                                selected => {
+                                    root.select(index, self.current-index);
+                                }
+                            }
+
+                            Button {
+                                text: "Browse...";
+                                enabled: root.states[index].can-browse;
+                                clicked => {
+                                    root.browse(index);
+                                }
+                            }
+
+                            Button {
+                                min-width: 96px;
+                                text: root.states[index].action-label;
+                                enabled: root.states[index].action-enabled;
+                                clicked => {
+                                    root.activate(index);
+                                }
+                            }
                         }
-                    }
 
-                    Button {
-                        text: "Browse...";
-                        enabled: root.states[index].can-browse;
-                        clicked => {
-                            root.browse(index);
+                        Text {
+                            text: root.states[index].status;
+                            overflow: elide;
                         }
-                    }
 
-                    Button {
-                        min-width: 96px;
-                        text: root.states[index].action-label;
-                        enabled: root.states[index].action-enabled;
-                        clicked => {
-                            root.activate(index);
+                        if root.states[index].plugin-text != "": HorizontalBox {
+                            padding: 0;
+
+                            Text {
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
+                                text: root.states[index].plugin-text;
+                                wrap: word-wrap;
+                            }
+
+                            if root.states[index].plugin-action != "": Button {
+                                text: root.states[index].plugin-action;
+                                clicked => {
+                                    root.plugin-action(index);
+                                }
+                            }
+                        }
+
+                        if root.states[index].notice != "": Text {
+                            text: root.states[index].notice;
+                            wrap: word-wrap;
+                            color: #c05020;
                         }
                     }
                 }
 
-                Text {
-                    text: root.states[index].status;
-                    overflow: elide;
-                }
+                if root.nvidia.shown: GroupBox {
+                    title: "NVIDIA GPU";
 
-                if root.states[index].plugin-text != "": HorizontalBox {
-                    padding: 0;
+                    VerticalBox {
+                        padding: 0;
 
-                    Text {
-                        horizontal-stretch: 1;
-                        vertical-alignment: center;
-                        text: root.states[index].plugin-text;
-                        wrap: word-wrap;
-                    }
+                        HorizontalBox {
+                            padding: 0;
 
-                    if root.states[index].plugin-action != "": Button {
-                        text: root.states[index].plugin-action;
-                        clicked => {
-                            root.plugin-action(index);
+                            Text {
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
+                                text: root.nvidia.text;
+                                wrap: word-wrap;
+                            }
+
+                            if root.nvidia.action-label != "": Button {
+                                text: root.nvidia.action-label;
+                                enabled: root.nvidia.action-enabled;
+                                clicked => {
+                                    root.nvidia-action();
+                                }
+                            }
+                        }
+
+                        if root.nvidia.notice != "": Text {
+                            text: root.nvidia.notice;
+                            wrap: word-wrap;
                         }
                     }
-                }
-
-                if root.states[index].notice != "": Text {
-                    text: root.states[index].notice;
-                    wrap: word-wrap;
-                    color: #c05020;
                 }
             }
         }

@@ -63,7 +63,7 @@ A plugin repository's release zip has `plugin.json` at its root beside the files
 cargo run -- --root .
 ```
 
-`--root <dir>` names the package folder (the launcher's own folder by default), `--settings <file>` names another settings file, and `--status` prints each slot's state as JSON and exits without opening a window.
+`--root <dir>` names the package folder (the launcher's own folder by default), `--settings <file>` names another settings file, and `--status` prints each slot's state and the NVIDIA libraries' state as JSON, as `{"slots": [...], "nvidia": {...}}`, and exits without opening a window. `--fetch-nvidia` downloads the package's NVIDIA libraries when they are missing, following the fetch on the error stream, prints the same JSON, and exits, also without a window.
 
 The icon and logo are embedded at build time from one branding folder, which holds `icon.ico` for the executable and `icon.png` for the window. The build takes the folder the `MIKAN_BRANDING_DIR` environment variable names, else `branding/official/mikanlauncher` when that folder exists, else `branding/generic`, and prints the one it used as a `Branding:` line. The repository carries only the generic set, so a fork builds without anything more. The official art lives in the private `MikanXR/MikanBranding` repository, and `branding/official` is where a checkout of it goes, ignored by git.
 
@@ -109,7 +109,24 @@ cargo build --release -p mikan-launcher
 python tools/package.py --launcher target/release/MikanLauncher.exe --from-dir <folder of locally built zips>
 ```
 
-`--from-dir` lets an archive built on this machine stand in for a release. The Package workflow runs the same script on a `v*` tag or by hand, once per platform, and keeps each tree as an artifact. Upload to Steam is not part of it yet. `python tools/test_package.py` runs the script's own tests.
+`--from-dir` lets an archive built on this machine stand in for a release, and such an archive's own name gives the version `package.json` records. A release download that fails is tried three times. The Package workflow runs the same script on a `v*` tag or by hand, once per platform, and keeps each tree as an artifact. Upload to Steam is not part of it yet. `python tools/test_package.py` runs the script's own tests.
+
+### The itch.io package
+
+`--store steam|itch` names the store the tree is for, `steam` by default. A component that ships a different archive to a store names it in `components.json` under `stores`, by store and then by platform, and that entry stands in for its `assets` in that store's package. MikanStudio names its `_Itch` archives there, which hold no Steam backend and carry the relay service's address. Every other component ships the same archive to every store. A package for a store other than Steam refuses any archive that holds a Steamworks library.
+
+```sh
+python tools/package.py --store itch --launcher target/release/MikanLauncher.exe --out package-itch
+```
+
+The Package workflow assembles an itch.io tree in each platform's job, after the Steam one and around the same launcher, and keeps them as the `MikanXR-Package-Itch` and `MikanXR-Package-Linux-Itch` artifacts. The Linux one is assembled with `--no-cuda`, which fetches nothing for an NVIDIA tree and leaves the tree at `--cuda-out` as it stands, is checked in the Platform image, and has its launcher started on the runner itself, since an itch.io player runs it with no Steam runtime around it. An itch.io player gets the NVIDIA libraries through the launcher, as [The NVIDIA libraries](#the-nvidia-libraries) describes.
+
+A manual run then hands both trees to butler in the `itch` job. Every such run starts with a dry run, which walks each tree, uploads nothing, and reads no key. The run's `publish_itch` input then names what is pushed, in the `MikanXR` organization alone: `none` by default, `windows`, `linux`, or `all`. A pushed tree goes to the channel the workflow's `ITCH_PROJECT`, `ITCH_CHANNEL_WINDOWS`, and `ITCH_CHANNEL_LINUX` values name, under the launcher's version, with the key in the `BUTLER_API_KEY` secret. A tag never pushes to itch.io. `BUTLER_VERSION` pins the butler release.
+
+```sh
+gh workflow run package.yml -f publish_itch=windows
+```
+
 
 ### The Linux package
 
@@ -124,15 +141,31 @@ MIKAN_STEAMRT_IMAGE=platform tools/steamrt/run.sh tools/steamrt/check_platform.s
 
 A Linux component is a flat `.tar.gz`. Extraction keeps the executable bits and a link that points inside the folder, and refuses an entry or a link that leaves it.
 
-On Linux the script writes a second tree beside the first, `<out>-cuda` (or the folder `--cuda-out` names), from each app's optional cuda tarball. It is the content of the package's optional NVIDIA depot and unpacks over the package folder:
+### The NVIDIA libraries
+
+An app that runs its models on an NVIDIA card needs ONNX Runtime's CUDA provider library and the CUDA and cuDNN libraries it loads, about 2.5 GB that no app archive holds. Each such app ships two files at its root instead, `nvidia-runtime.txt` and `fetch-nvidia.sh`, both from the `MikanXR/MikanCommon` repository: the list of the archives those libraries come from, each with its sha256, and the script that fetches a list into a folder from nuget.org and NVIDIA's own site. The script needs `tar`, `xz`, `unzip`, `sha256sum`, and `curl` or `wget`.
+
+The package script reads the list out of each extracted app, refuses a package whose apps ship different lists, and copies the list and the script to the package's root. On Linux it then runs the script once and writes a second tree beside the first, `<out>-cuda` (or the folder `--cuda-out` names). The script runs with none of the run's tokens in its environment. The second tree is the content of the Steam package's optional NVIDIA depot and unpacks over the package folder:
 
 ```
-nvidia/                  the NVIDIA libraries, one copy shared by the apps, with their licenses
-MikanXR/                 the editor's own ONNX Runtime CUDA provider library
-MikanTrack/              MikanTrack's own provider libraries
+nvidia/                  the provider library and the NVIDIA libraries, one copy shared by the apps
+nvidia/licenses/         NVIDIA's license texts
+nvidia/nvidia-runtime.txt  the list the folder was fetched from
 ```
 
-ONNX Runtime loads a provider library from its own folder, so those stay with each app, and each app loads the NVIDIA libraries from `nvidia/` beside its own folder. A library two apps both carry must be the same bytes in both, and the run fails when they differ.
+Each app loads the NVIDIA libraries from `nvidia/` beside its own folder. ONNX Runtime opens a provider library only from beside its own library, so each app folder needs a link to the provider in `nvidia/`, which the launcher makes.
+
+The launcher handles the rest on the player's machine (`crates/mikan-launcher-core/src/nvidia.rs`):
+
+- The shared folder counts as filled when the list inside it matches the list at the package's root. At start, and after a fetch, every app folder that ships the list gets its link to the shared provider library. An app folder that holds a copy of its own keeps it.
+
+- Where the folder is missing or is another list's, and the machine runs an NVIDIA driver, the window shows an "NVIDIA GPU" row with a Download button, the download's size, and a notice that the libraries are under NVIDIA's license. Without a driver the row is hidden.
+
+- The download runs the package's own script on a worker thread into a staging folder, shows the archive it is on, and puts the staging folder in the shared folder's place only when every archive was fetched and checked. A failure leaves no shared folder and shows the script's reason with a Retry button.
+
+- No download starts while an app runs, since an app reads the libraries as it loads its first model.
+
+A package that came with the folder filled, as a Steam install with the NVIDIA depot does, reads as installed and offers no download. Windows packages have no list, since the Windows apps run their models through DirectML, and show no row.
 
 The drive runs against a Linux package inside the runtime, through the `run` script of the Steam Linux Runtime 4.0 tool a Steam install holds, with the drive's test binary built in the container:
 
