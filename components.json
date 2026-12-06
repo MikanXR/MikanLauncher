@@ -30,7 +30,7 @@
         {
             "name": "MikanStudio",
             "repo": "MikanXR/MikanStudio",
-            "tag": "v0.1.114",
+            "tag": "v0.1.123",
             "assets": {
                 "win64": "MikanStudio_*_Win64.zip",
                 "linux64": "MikanStudio_*_Linux64.tar.gz"
