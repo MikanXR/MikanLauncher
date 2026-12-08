@@ -166,3 +166,15 @@ fn browsed_executable_wins_while_it_exists() {
     assert_eq!(resolved.exe, browsed);
     assert_eq!(resolved.origin, Origin::Manual);
 }
+
+#[test]
+fn shipped_catalog_gives_the_sender_a_row_on_windows_alone() {
+    let catalog = Catalog::load(&common::shipped_catalog()).expect("the shipped catalog loads");
+
+    assert!(catalog.find(Slot::Sender, "mikantap").is_some());
+    assert_eq!(catalog.slots_on("windows"), Slot::ALL);
+    assert_eq!(
+        catalog.slots_on("linux"),
+        [Slot::Editor, Slot::Tracking, Slot::Renderer]
+    );
+}

@@ -162,7 +162,8 @@ fn fetch_nvidia(hub: &mut Hub) -> ExitCode {
 }
 
 fn print_status(hub: &Hub) {
-    let report: Vec<_> = Slot::ALL
+    let report: Vec<_> = hub
+        .shown_slots()
         .into_iter()
         .map(|slot| {
             serde_json::json!({
@@ -182,9 +183,12 @@ fn print_status(hub: &Hub) {
 fn run_window(hub: Hub) -> Result<(), slint::PlatformError> {
     let window = MainWindow::new()?;
 
-    let rows: Vec<SlotRow> = Slot::ALL
-        .into_iter()
-        .map(|slot| SlotRow {
+    // The rows, in order. A row's position is how the window names its slot.
+    let shown: Rc<[Slot]> = hub.shown_slots().into();
+
+    let rows: Vec<SlotRow> = shown
+        .iter()
+        .map(|&slot| SlotRow {
             title: slot.title().into(),
             options: ModelRc::new(VecModel::from(
                 hub.option_names(slot)
@@ -197,9 +201,9 @@ fn run_window(hub: Hub) -> Result<(), slint::PlatformError> {
         .collect();
 
     let states = Rc::new(VecModel::from(
-        Slot::ALL
-            .into_iter()
-            .map(|slot| slot_state(&hub.view(slot)))
+        shown
+            .iter()
+            .map(|&slot| slot_state(&hub.view(slot)))
             .collect::<Vec<_>>(),
     ));
 
@@ -214,6 +218,7 @@ fn run_window(hub: Hub) -> Result<(), slint::PlatformError> {
     let act = {
         let hub = hub.clone();
         let weak = window.as_weak();
+        let shown = shown.clone();
 
         move |change: &dyn Fn(&mut Hub)| {
             let mut hub = hub.borrow_mut();
@@ -221,15 +226,18 @@ fn run_window(hub: Hub) -> Result<(), slint::PlatformError> {
             change(&mut hub);
 
             if let Some(window) = weak.upgrade() {
-                refresh(&window, &states, &hub);
+                refresh(&window, &states, &shown, &hub);
             }
         }
     };
 
     act(&|_| {});
 
+    let slot_at = move |row: i32| shown.get(usize::try_from(row).ok()?).copied();
+
     window.on_select({
         let act = act.clone();
+        let slot_at = slot_at.clone();
 
         move |slot, option| {
             if let (Some(slot), Ok(option)) = (slot_at(slot), usize::try_from(option)) {
@@ -240,6 +248,7 @@ fn run_window(hub: Hub) -> Result<(), slint::PlatformError> {
 
     window.on_browse({
         let act = act.clone();
+        let slot_at = slot_at.clone();
 
         move |slot| {
             let Some(slot) = slot_at(slot) else { return };
@@ -257,6 +266,7 @@ fn run_window(hub: Hub) -> Result<(), slint::PlatformError> {
 
     window.on_activate({
         let act = act.clone();
+        let slot_at = slot_at.clone();
 
         move |slot| {
             if let Some(slot) = slot_at(slot) {
@@ -300,11 +310,11 @@ fn run_window(hub: Hub) -> Result<(), slint::PlatformError> {
     window.run()
 }
 
-fn refresh(window: &MainWindow, states: &VecModel<SlotState>, hub: &Hub) {
+fn refresh(window: &MainWindow, states: &VecModel<SlotState>, shown: &[Slot], hub: &Hub) {
     let mut any_launchable = false;
     let mut any_running = false;
 
-    for slot in Slot::ALL {
+    for (row, &slot) in shown.iter().enumerate() {
         let view = hub.view(slot);
 
         any_launchable |= view.action == SlotAction::Launch && view.action_enabled;
@@ -314,8 +324,8 @@ fn refresh(window: &MainWindow, states: &VecModel<SlotState>, hub: &Hub) {
         // cursor is not rebuilt every second.
         let state = slot_state(&view);
 
-        if states.row_data(slot.index()).as_ref() != Some(&state) {
-            states.set_row_data(slot.index(), state);
+        if states.row_data(row).as_ref() != Some(&state) {
+            states.set_row_data(row, state);
         }
     }
 
@@ -364,8 +374,4 @@ fn slot_state(view: &SlotView) -> SlotState {
         .into(),
         notice: view.notice.as_str().into(),
     }
-}
-
-fn slot_at(index: i32) -> Option<Slot> {
-    Slot::ALL.get(usize::try_from(index).ok()?).copied()
 }

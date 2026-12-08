@@ -147,7 +147,7 @@ pub struct Hub {
     package_root: PathBuf,
     environment: Environment,
     processes: ProcessTable,
-    slots: [SlotRuntime; 3],
+    slots: [SlotRuntime; Slot::ALL.len()],
     /// Apps this launcher started, kept so their exit is collected.
     children: Vec<Child>,
     nvidia: Libraries,
@@ -185,6 +185,13 @@ impl Hub {
         }
 
         Ok(hub)
+    }
+
+    /// The slots the window gives a row, in order: those with an app this platform can
+    /// run.
+    #[must_use]
+    pub fn shown_slots(&self) -> Vec<Slot> {
+        self.catalog.slots_on(platform::key())
     }
 
     /// The names a slot's list offers: "None", then the catalog's apps for the slot.
@@ -262,9 +269,10 @@ impl Hub {
         self.processes.refresh();
     }
 
-    /// Starts every slot's app that is found and not running, the editor first.
+    /// Starts the app of every slot with a row that is found and not running, the
+    /// editor first.
     pub fn launch_all(&mut self) {
-        for slot in Slot::ALL {
+        for slot in self.shown_slots() {
             self.launch(slot);
         }
     }

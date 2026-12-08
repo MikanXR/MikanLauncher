@@ -11,18 +11,19 @@ use crate::LoadError;
 /// The catalog's file name, beside the launcher.
 pub const CATALOG_NAME: &str = "catalog.json";
 
-/// One of the launcher's three rows.
+/// One of the launcher's rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Slot {
     Editor,
     Tracking,
     Renderer,
+    Sender,
 }
 
 impl Slot {
     /// Every slot, in the order they are shown and launched.
-    pub const ALL: [Self; 3] = [Self::Editor, Self::Tracking, Self::Renderer];
+    pub const ALL: [Self; 4] = [Self::Editor, Self::Tracking, Self::Renderer, Self::Sender];
 
     /// The slot's position in [`Slot::ALL`].
     #[must_use]
@@ -31,6 +32,7 @@ impl Slot {
             Self::Editor => 0,
             Self::Tracking => 1,
             Self::Renderer => 2,
+            Self::Sender => 3,
         }
     }
 
@@ -41,6 +43,7 @@ impl Slot {
             Self::Editor => "editor",
             Self::Tracking => "tracking",
             Self::Renderer => "renderer",
+            Self::Sender => "sender",
         }
     }
 
@@ -51,6 +54,7 @@ impl Slot {
             Self::Editor => "MikanXR",
             Self::Tracking => "Tracking App",
             Self::Renderer => "Character Renderer",
+            Self::Sender => "Remote Sender",
         }
     }
 }
@@ -92,6 +96,16 @@ pub enum Source {
     Steam { app_id: u32, exe: PlatformPath },
 }
 
+impl Source {
+    /// The executable's path, per platform.
+    #[must_use]
+    pub const fn exe(&self) -> &PlatformPath {
+        match self {
+            Self::Bundled { exe, .. } | Self::Steam { exe, .. } => exe,
+        }
+    }
+}
+
 /// One app the launcher can start.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct AppEntry {
@@ -107,6 +121,19 @@ pub struct AppEntry {
     /// The folder under the package's `plugins/` holding the `MikanXR` plugin for this app.
     #[serde(default)]
     pub plugin: Option<String>,
+}
+
+impl AppEntry {
+    /// Whether the app can be found on a platform: through Browse when it has no
+    /// sources, and otherwise through a source with a path there.
+    #[must_use]
+    pub fn runs_on(&self, platform: &str) -> bool {
+        self.sources.is_empty()
+            || self
+                .sources
+                .iter()
+                .any(|source| source.exe().on(platform).is_some())
+    }
 }
 
 /// Every app the launcher offers.
@@ -139,6 +166,16 @@ impl Catalog {
     /// The apps offered in one slot, in catalog order.
     pub fn apps_for(&self, slot: Slot) -> impl Iterator<Item = &AppEntry> {
         self.apps.iter().filter(move |app| app.slot == slot)
+    }
+
+    /// The slots that get a row on a platform: those with an app that can be found
+    /// there. A slot whose every app exists only elsewhere would offer nothing.
+    #[must_use]
+    pub fn slots_on(&self, platform: &str) -> Vec<Slot> {
+        Slot::ALL
+            .into_iter()
+            .filter(|slot| self.apps_for(*slot).any(|app| app.runs_on(platform)))
+            .collect()
     }
 
     /// The app with this id, when it belongs to the slot.

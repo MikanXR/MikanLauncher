@@ -71,6 +71,17 @@
             "id": "custom-renderer",
             "name": "Custom",
             "slot": "renderer"
+        },
+        {
+            "id": "mikantap",
+            "name": "MikanTap",
+            "slot": "sender",
+            "sources": [
+                {
+                    "kind": "bundled",
+                    "exe": { "windows": "MikanTap/MikanTap.exe" }
+                }
+            ]
         }
     ]
 }

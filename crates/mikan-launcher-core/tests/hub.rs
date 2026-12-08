@@ -197,3 +197,64 @@ fn package_summary_names_the_components() {
         "MikanTrack 0.1.0, MikanXR 2026.09.14"
     );
 }
+
+#[test]
+fn sender_slot_starts_on_none_and_a_bundled_tap_is_ready() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let root = folder.path().join("package");
+
+    // A catalog of its own, since the shipped one names MikanTap on Windows alone
+    common::write(
+        &root.join("catalog.json"),
+        r#"{ "apps": [ { "id": "mikantap", "name": "MikanTap", "slot": "sender",
+                         "sources": [ { "kind": "bundled", "exe": "MikanTap/MikanTap.exe" } ] } ] }"#,
+    );
+    common::write(&root.join("MikanTap").join("MikanTap.exe"), "");
+
+    let mut hub = Hub::open(
+        &root,
+        &folder.path().join("settings.json"),
+        common::environment(None),
+    )
+    .expect("the hub opens");
+
+    assert_eq!(hub.shown_slots(), [Slot::Sender]);
+    assert!(hub.selected_app(Slot::Sender).is_none());
+    assert_eq!(hub.option_names(Slot::Sender), ["None", "MikanTap"]);
+    assert!(!hub.view(Slot::Sender).action_enabled);
+
+    hub.select(Slot::Sender, option(&hub, Slot::Sender, "MikanTap"));
+
+    let view = hub.view(Slot::Sender);
+
+    assert!(view.status.starts_with("Ready:"), "{}", view.status);
+    assert_eq!(view.action, SlotAction::Launch);
+    assert!(view.action_enabled);
+    assert!(!view.can_browse);
+}
+
+#[test]
+fn slot_whose_apps_exist_only_elsewhere_gets_no_row() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let root = folder.path().join("package");
+
+    common::write(
+        &root.join("catalog.json"),
+        r#"{ "apps": [ { "id": "mikanxr", "name": "MikanXR", "slot": "editor",
+                         "sources": [ { "kind": "bundled", "exe": "MikanXR/Mikan.exe" } ] },
+                       { "id": "mikantap", "name": "MikanTap", "slot": "sender",
+                         "sources": [ { "kind": "bundled",
+                                        "exe": { "another-platform": "MikanTap/MikanTap.exe" } } ] },
+                       { "id": "custom-tracking", "name": "Custom", "slot": "tracking" } ] }"#,
+    );
+
+    let hub = Hub::open(
+        &root,
+        &folder.path().join("settings.json"),
+        common::environment(None),
+    )
+    .expect("the hub opens");
+
+    // The tracking app has no sources, so it is found through Browse on any platform.
+    assert_eq!(hub.shown_slots(), [Slot::Editor, Slot::Tracking]);
+}
