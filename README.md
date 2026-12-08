@@ -32,6 +32,7 @@ package.json             each bundled component's version
 MikanXR/                 the editor
 MikanTrack/
 MikanStudio/
+MikanTap/                the remote sender, in a Windows package
 plugins/vnyan/           plugin.json and the plugin's files
 plugins/warudo/          plugin.json and the plugin's files
 ```
@@ -103,7 +104,7 @@ MIKAN_LAUNCHER_DRIVE_ROOT=<package folder> MIKAN_LAUNCHER_DRIVE_SETTINGS=<settin
 
 ## Packaging
 
-`tools/package.py` assembles the package tree for one platform, the host's unless `--platform win64` or `--platform linux64` names it: it fetches the release archive `components.json` pins for each component on that platform, extracts each to its place, and adds the launcher, the catalog, and `package.json`. A component with no archive for the platform, as the VNyan and Warudo plugins have none for Linux, is left out.
+`tools/package.py` assembles the package tree for one platform, the host's unless `--platform win64` or `--platform linux64` names it: it fetches the release archive `components.json` pins for each component on that platform, extracts each to its place, and adds the launcher, the catalog, and `package.json`. A component with no archive for the platform, as MikanTap and the VNyan and Warudo plugins have none for Linux, is left out.
 
 ```sh
 cargo build --release -p mikan-launcher
